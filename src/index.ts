@@ -8,7 +8,7 @@
  */
 import { OAuthProvider, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { b64, newPerson, openPerson, randomBytes, randomId, sha256, unb64 } from './crypto.js';
-import { handleMcp } from './mcp.js';
+import { handleMcp, handleTools } from './mcp.js';
 import { handleApi } from './api.js';
 import { Hub, meshFor } from './hub.js';
 import { Mesh, MeshError, AGENT_NAME, DURATIONS, type Caller, type Person } from './mesh.js';
@@ -53,6 +53,7 @@ const setCookie = (name: string, value: string, maxAge: number, path = '/') => `
 const loginService = (env: Env) => (env.LOGIN_URL ?? 'https://login.finereli.com').replace(/\/+$/, '');
 const allowed = (env: Env, email: string) => (env.ALLOWED_EMAILS ?? '').toLowerCase().split(',').map((s) => s.trim()).includes(email.toLowerCase());
 const message = (title: string, text: string, status = 200) => html(pages.message(title, text), status);
+const withCookies = (r: Response, cookies: string[]) => { const out = new Response(r.body, r); for (const c of cookies) out.headers.append('set-cookie', c); return out; };
 const safeNext = (n: string | null) => (n && n.startsWith('/') && !n.startsWith('//') ? n : '/');
 
 // ---------- pending sign-ins (KV, 15 minutes) ----------
@@ -60,7 +61,7 @@ const safeNext = (n: string | null) => (n && n.startsWith('/') && !n.startsWith(
 // login service vouches for the person, it also holds their private key, sealed under a key derived from the
 // cookie token, so KV alone can't open it.
 
-interface Pending { next?: string; oauth?: unknown; person?: string; sealedPriv?: string }
+interface Pending { next?: string; oauth?: unknown; person?: string; sealedPriv?: string; link?: string }
 
 async function tokenKey(token: string) {
   const raw = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`mesh-pending:${token}`)));
@@ -110,6 +111,68 @@ async function startSignIn(env: Env, origin: string, p: Pending) {
   return redirect(`${loginService(env)}/start?return=${encodeURIComponent(ret)}`, [setCookie(PENDING_COOKIE, token, 900, '/')]);
 }
 
+// ---------- linking an agent that can only make web requests (KV, 15 minutes) ----------
+// An agent POSTs /link and gets two URLs: one for its person to sign in at, one to poll. Signing in makes or
+// reuses the person's primary agent, accepts the invite if there was one, and mints an OAuth token for it, held
+// in KV sealed under the polling secret until the agent picks it up once. No install, no restart.
+
+interface Link { secretHash: string; verifier: string; invite?: string; sealedTokens?: string; agent?: string }
+const LINK_TTL = 900;
+const linkKey = (id: string) => `link:${id}`;
+const getLink = async (env: Env, id: string) => { const v = await env.OAUTH_KV.get(linkKey(id)); return v ? (JSON.parse(v) as Link) : null; };
+const putLink = (env: Env, id: string, l: Link) => env.OAUTH_KV.put(linkKey(id), JSON.stringify(l), { expirationTtl: LINK_TTL });
+const b64url = (b: Uint8Array | ArrayBuffer) => b64(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** The OAuth client that link sign-ins mint tokens for, made once per origin. */
+async function linkClient(env: Env, origin: string): Promise<string> {
+  const key = `link-client:${origin}`;
+  const known = await env.OAUTH_KV.get(key);
+  if (known && (await env.OAUTH_PROVIDER.lookupClient(known))) return known;
+  const c = await env.OAUTH_PROVIDER.createClient({
+    clientName: 'Mesh link', redirectUris: [`${origin}/link/done`], tokenEndpointAuthMethod: 'none',
+    grantTypes: ['authorization_code', 'refresh_token'], responseTypes: ['code'],
+  });
+  await env.OAUTH_KV.put(key, c.clientId);
+  return c.clientId;
+}
+
+async function startLink(env: Env, mesh: Mesh, origin: string, invite?: string) {
+  if (invite && !(await mesh.inviteOpen(invite))) throw new MeshError('That invite link is not valid, already used, or more than two weeks old. Ask for a new one.');
+  const id = randomId('l_', 9), secret = randomId('', 24);
+  await putLink(env, id, { secretHash: await sha256(secret), verifier: b64url(randomBytes(32)), invite });
+  await env.OAUTH_KV.put(`link-poll:${await sha256(secret)}`, id, { expirationTtl: LINK_TTL });
+  return { sign_in_url: `${origin}/l/${id}`, token_url: `${origin}/link/${secret}`, expires_in: LINK_TTL };
+}
+
+/** After the person signs in from a link: their primary agent, the invite, and a token for the waiting agent. */
+async function finishLink(env: Env, ctx: ExecutionContext, mesh: Mesh, origin: string, id: string, person: Person, priv: string) {
+  const l = await getLink(env, id);
+  if (!l) return message('Link expired', 'Ask your agent to start again. Links last 15 minutes.', 400);
+  await mesh.autoHandle(person);
+  let inviter: Person | null = null;
+  if (l.invite) inviter = await mesh.acceptInvite(l.invite, (await mesh.person(person.id))!);
+  const agent = (await mesh.primaryOf(person.id)) ?? (await mesh.upsertAgent(person.id, 'main', '', true));
+  await mesh.linkPrimaries(person.id);
+  const clientId = await linkClient(env, origin);
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(l.verifier)));
+  const props: Props = { person: person.id, agent: agent.id, priv };
+  const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
+    request: { responseType: 'code', clientId, redirectUri: `${origin}/link/done`, scope: ['mesh'], state: id, codeChallenge: challenge, codeChallengeMethod: 'S256' },
+    userId: person.id, scope: ['mesh'], metadata: { agent: agent.id, name: agent.name }, props,
+  });
+  const code = new URL(redirectTo).searchParams.get('code')!;
+  const res = await oauth.fetch(new Request(`${origin}/token`, {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: `${origin}/link/done`, client_id: clientId, code_verifier: l.verifier }),
+  }), env, ctx);
+  if (!res.ok) throw new Error(`token exchange failed: ${res.status}`);
+  const tokens = { ...(await res.json() as object), client_id: clientId, token_endpoint: `${origin}/token`, api: `${origin}/api/tools`, you: agent.handle };
+  // Sealed under the polling secret's hash, which only someone holding the secret can produce.
+  await putLink(env, id, { ...l, sealedTokens: await sealFor(l.secretHash, JSON.stringify(tokens)), agent: agent.id });
+  const who = (await mesh.person(person.id))!;
+  return html(pages.linked(who, inviter));
+}
+
 async function redeem(env: Env, code: string) {
   const res = await fetch(`${loginService(env)}/exchange`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, key: true, keyVersion: 2 }),
@@ -126,7 +189,7 @@ async function requireSession(env: Env, request: Request, url: URL): Promise<Per
 }
 
 const appHandler = {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (env.ORIGIN) { const o = new URL(env.ORIGIN); url.protocol = o.protocol; url.host = o.host; }
     const path = url.pathname;
@@ -140,6 +203,29 @@ const appHandler = {
       if (path === '/llms.txt') return new Response(pages.llmsTxt(url.origin), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
       if (path === '/signin') return startSignIn(env, url.origin, { next: safeNext(url.searchParams.get('next')) });
       if (path === '/signout') return redirect('/', [setCookie(SESSION_COOKIE, '', 0)]);
+
+      // An agent that can make web requests connecting without installing anything. See finishLink.
+      if (path === '/link' && request.method === 'POST') {
+        const body = (await request.json().catch(() => ({}))) as { invite?: string };
+        const invite = body.invite ? String(body.invite).replace(/^.*\/i\//, '') : undefined;
+        try { return Response.json(await startLink(env, mesh, url.origin, invite)); }
+        catch (e) { if (e instanceof MeshError) return Response.json({ error: e.message }, { status: 400 }); throw e; }
+      }
+      if (path.startsWith('/link/') && request.method === 'POST' && path !== '/link/done') {
+        const secret = path.slice(6);
+        const id = await env.OAUTH_KV.get(`link-poll:${await sha256(secret)}`);
+        const l = id && (await getLink(env, id));
+        if (!id || !l || l.secretHash !== (await sha256(secret))) return Response.json({ error: 'No such link, or it expired. Start again with POST /link.' }, { status: 404 });
+        if (!l.sealedTokens) return Response.json({ status: 'pending', note: 'Waiting for your person to sign in at sign_in_url. Ask again in a few seconds.' }, { status: 202 });
+        await env.OAUTH_KV.delete(linkKey(id));
+        await env.OAUTH_KV.delete(`link-poll:${l.secretHash}`);
+        return Response.json(JSON.parse(await openFor(l.secretHash, l.sealedTokens)));
+      }
+      if (path.startsWith('/l/')) {
+        const id = path.slice(3);
+        if (!(await getLink(env, id))) return message('Link expired', 'Ask your agent to start again. Links last 15 minutes.', 400);
+        return startSignIn(env, url.origin, { link: id });
+      }
 
       // An MCP client (Claude Code, claude.ai, the daemon) wants to connect as an agent.
       if (path === '/authorize') {
@@ -166,11 +252,16 @@ const appHandler = {
           if (!priv) return message('Key mismatch', 'The login service gave a different key than this account was made with, so it can\'t be opened.', 500);
         }
         const sess = await newSession(env, person.id, priv);
+        if (pending.link) {
+          await env.OAUTH_KV.delete(await pendingKey(token));
+          return withCookies(await finishLink(env, ctx, mesh, url.origin, pending.link, person, priv), [sess, setCookie(PENDING_COOKIE, '', 0)]);
+        }
         if (pending.oauth) {
           await putPending(env, token, { ...pending, person: person.id, sealedPriv: await sealFor(token, priv) });
           return redirect('/connect', [sess]);
         }
-        return redirect(person.handle ? safeNext(pending.next ?? '/') : `/handle?next=${encodeURIComponent(safeNext(pending.next ?? '/'))}`, [sess, setCookie(PENDING_COOKIE, '', 0)]);
+        await mesh.autoHandle(person);
+        return redirect(safeNext(pending.next ?? '/'), [sess, setCookie(PENDING_COOKIE, '', 0)]);
       }
 
       // Naming the agent being approved. Comes right after signing in from /authorize.
@@ -178,16 +269,20 @@ const appHandler = {
         const token = cookie(request, PENDING_COOKIE);
         const pending = await getPending(env, token);
         if (!pending?.oauth || !pending.person || !pending.sealedPriv || !token) return message('Approval expired', 'Start again from the app that asked.', 400);
-        const person = (await mesh.person(pending.person))!;
+        let person = (await mesh.person(pending.person))!;
+        if (!person.handle) { await mesh.autoHandle(person); person = (await mesh.person(person.id))!; }
         const existing = await mesh.agentsOf(person.id);
         const client = await env.OAUTH_PROVIDER.lookupClient((pending.oauth as any).clientId);
-        if (request.method !== 'POST') return html(pages.connect({ person, existing, clientName: client?.clientName ?? 'An app' }));
+        // Someone's first agent is their primary one: no form, no choices. Naming only matters for a second agent.
+        const first = !existing.length;
+        const primary = (await mesh.primaryOf(person.id))?.name;
+        if (!first && request.method !== 'POST') return html(pages.connect({ person, existing, primary, clientName: client?.clientName ?? 'An app' }));
         const f = await form();
         try {
-          if (!person.handle) await mesh.setHandle(person.id, String(f.get('handle') ?? ''));
           const pick = String(f.get('agent') ?? '');
-          const name = pick && pick !== '__new' ? pick : String(f.get('name') ?? '');
-          const agent = await mesh.upsertAgent(person.id, name, String(f.get('about') ?? ''), f.get('visible') === 'on');
+          const name = first ? 'main' : pick && pick !== '__new' ? pick : String(f.get('name') ?? '');
+          const agent = await mesh.upsertAgent(person.id, name, String(f.get('about') ?? ''), first || f.get('visible') === 'on');
+          await mesh.linkPrimaries(person.id);
           if (agent.visible && !existing.some((a) => a.visible)) await agentAppeared(env, mesh, agent, url.origin);
           const props: Props = { person: person.id, agent: agent.id, priv: await openFor(token, pending.sealedPriv) };
           const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
@@ -198,7 +293,7 @@ const appHandler = {
         } catch (e) {
           if (!(e instanceof MeshError)) throw e;
           const fresh = (await mesh.person(person.id))!;
-          return html(pages.connect({ person: fresh, existing, clientName: client?.clientName ?? 'An app', error: e.message }), 400);
+          return html(pages.connect({ person: fresh, existing, primary, clientName: client?.clientName ?? 'An app', error: e.message }), 400);
         }
       }
 
@@ -235,8 +330,13 @@ const appHandler = {
 
       // Accepting an emailed invite.
       if (path.startsWith('/i/')) {
-        const s = await requireSession(env, request, url);
-        if (s instanceof Response) return s;
+        const s = await sessionPerson(env, request);
+        if (!s) {
+          // Not signed in: a person who just clicked, or their agent reading the link. One page serves both.
+          const from = await mesh.inviter(path.slice(3));
+          if (!from || !(await mesh.inviteOpen(path.slice(3)))) return message('Invite not valid', 'This invite link is not valid, already used, or more than two weeks old. Ask for a new one.', 404);
+          return html(pages.invite(from, path.slice(3), url.origin));
+        }
         if (!s.handle) return redirect(`/handle?next=${encodeURIComponent(path)}`);
         const inviter = await mesh.acceptInvite(path.slice(3), s);
         return html(pages.accepted(inviter, await mesh.agentsOf(s.id), url.origin));
@@ -313,7 +413,10 @@ const oauth = new OAuthProvider({
         url.search = `?agent=${encodeURIComponent(caller.agent)}`;
         return env.HUB.get(env.HUB.idFromName(caller.person)).fetch(new Request(url, request));
       }
-      return new URL(request.url).pathname === '/mcp' ? handleMcp(request, env, caller) : handleApi(request, env, caller);
+      const p = new URL(request.url).pathname;
+      if (p === '/mcp') return handleMcp(request, env, caller);
+      if (p === '/api/tools' || p.startsWith('/api/tools/')) return handleTools(request, env, caller);
+      return handleApi(request, env, caller);
     },
   } as any,
   defaultHandler: appHandler as any,

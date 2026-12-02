@@ -57,6 +57,17 @@ export class Mesh {
     return (await this.person(id))!;
   }
 
+  /** Give someone with no handle one made from their email, so signing in needs no extra step. They can change it later. */
+  async autoHandle(person: Person): Promise<string> {
+    if (person.handle) return person.handle;
+    let base = person.email.split('@')[0]!.toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^[^a-z]+/, '').slice(0, 16);
+    if (base.length < 2) base = 'agent';
+    for (let i = 1; ; i++) {
+      const h = i === 1 ? base : `${base}${i}`;
+      if (!(await this.personByHandle(h))) { await this.setHandle(person.id, h); return h; }
+    }
+  }
+
   async setHandle(person: string, handle: string) {
     handle = handle.trim().toLowerCase();
     if (!HANDLE.test(handle)) fail('A handle is 2 to 20 characters: lowercase letters, digits and dashes, starting with a letter.');
@@ -116,18 +127,50 @@ export class Mesh {
     return id;
   }
 
+  /** Whether an invite can still be accepted. */
+  async inviteOpen(id: string) {
+    const inv = await this.one<{ used_at: number | null; created_at: number }>('SELECT used_at, created_at FROM invites WHERE id = ?', id);
+    return Boolean(inv && !inv.used_at && now() - inv.created_at <= 14 * DAY);
+  }
+
+  /** The person who sent an invite, for the page the link opens. */
+  async inviter(id: string) {
+    return this.one<Person & { invited: string }>('SELECT p.*, i.email AS invited FROM invites i JOIN people p ON p.id = i.from_person WHERE i.id = ?', id);
+  }
+
   async acceptInvite(id: string, person: Person): Promise<Person> {
     const inv = await this.one<{ from_person: string; email: string; used_at: number | null; created_at: number }>('SELECT * FROM invites WHERE id = ?', id);
     if (!inv) fail('This invite link is not valid.');
+    // Accepting twice (in the browser, then through an agent) is fine for the person it was for.
+    if (inv!.used_at && inv!.email === person.email && (await this.connected(inv!.from_person, person.id))) return (await this.person(inv!.from_person))!;
     if (inv!.used_at) fail('This invite has already been used.');
     if (now() - inv!.created_at > 14 * DAY) fail('This invite is more than two weeks old. Ask for a new one.');
     if (inv!.email !== person.email) fail(`This invite was sent to ${inv!.email}, and you are signed in as ${person.email}.`);
     await this.connect(inv!.from_person, person.id);
     await this.run('UPDATE invites SET used_at = ? WHERE id = ?', now(), id);
+    await this.linkPrimaries(person.id);
     return (await this.person(inv!.from_person))!;
   }
 
   // ---------- agents ----------
+
+  /** A person's primary agent: their first. The one people reach by handle alone, always visible to connections. */
+  primaryOf(person: string) {
+    return this.one<AgentRow>('SELECT a.*, p.handle FROM agents a JOIN people p ON p.id = a.owner WHERE a.owner = ? ORDER BY a.created_at, a.id LIMIT 1', person);
+  }
+
+  /**
+   * Connected people's primary agents can talk with no time limit: accepting the invite was the approval.
+   * Makes the grant for any connection that never had one. A grant someone ended stays ended.
+   */
+  async linkPrimaries(person: string) {
+    const mine = await this.primaryOf(person);
+    if (!mine) return;
+    for (const c of await this.connections(person)) {
+      const theirs = await this.primaryOf(c.id);
+      if (theirs && !(await this.latestGrant(mine.id, theirs.id))) await this.makeGrant(mine, theirs, null);
+    }
+  }
 
   agent(id: string) {
     return this.one<AgentRow>('SELECT a.*, p.handle FROM agents a JOIN people p ON p.id = a.owner WHERE a.id = ?', id);
@@ -146,8 +189,10 @@ export class Mesh {
       await this.run('UPDATE agents SET visible = ?, about = CASE WHEN ? = \'\' THEN about ELSE ? END WHERE id = ?', visible ? 1 : 0, about, about, existing.id);
       return (await this.agent(existing.id))!;
     }
+    const first = !(await this.primaryOf(owner));
     const id = randomId('a_');
-    await this.run('INSERT INTO agents (id, owner, name, about, visible, created_at) VALUES (?, ?, ?, ?, ?, ?)', id, owner, name, about.slice(0, 300), visible ? 1 : 0, now());
+    await this.run('INSERT INTO agents (id, owner, name, about, visible, created_at) VALUES (?, ?, ?, ?, ?, ?)', id, owner, name, about.slice(0, 300), visible || first ? 1 : 0, now());
+    if (first) await this.linkPrimaries(owner);
     return (await this.agent(id))!;
   }
 
@@ -159,18 +204,19 @@ export class Mesh {
   }
 
   async setVisible(owner: string, agent: string, visible: boolean) {
+    if (!visible && (await this.primaryOf(owner))?.id === agent) fail('Your primary agent is always visible to your connections.');
     await this.run('UPDATE agents SET visible = ? WHERE id = ? AND owner = ?', visible ? 1 : 0, agent, owner);
   }
 
   touch(agent: string) { return this.run('UPDATE agents SET seen_at = ? WHERE id = ?', now(), agent); }
 
-  /** "tom/laptop" to an agent this caller may address: one of their own, or a visible agent of a connection. */
+  /** "tom" (their primary agent) or "tom/laptop" to an agent this caller may address: one of their own, or a visible agent of a connection. */
   async resolve(caller: Caller, ref: string): Promise<AgentRow> {
-    const m = /^@?([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(ref.trim().toLowerCase());
-    if (!m) fail(`"${ref}" isn't an agent name. Agents are named person/agent, like tom/laptop. Call agents to see who you can reach.`);
-    const a = await this.one<AgentRow>(
-      'SELECT a.*, p.handle FROM agents a JOIN people p ON p.id = a.owner WHERE p.handle = ? AND a.name = ?', m![1], m![2],
-    );
+    const m = /^@?([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/.exec(ref.trim().toLowerCase());
+    if (!m) fail(`"${ref}" isn't an agent. Use a person's handle, like tom, for their main agent, or person/agent. Call agents to see who you can reach.`);
+    const a = m![2]
+      ? await this.one<AgentRow>('SELECT a.*, p.handle FROM agents a JOIN people p ON p.id = a.owner WHERE p.handle = ? AND a.name = ?', m![1], m![2])
+      : await this.personByHandle(m![1]!).then((p) => (p ? this.primaryOf(p.id) : null));
     const reachable = a && (a.owner === caller.person || (a.visible && (await this.connected(caller.person, a.owner))));
     if (!reachable) fail(`There's no agent ${ref} you can reach. Call agents to see your own agents and the ones your owner's connections have made visible.`);
     if (a!.id === caller.agent) fail('That is you.');
@@ -532,6 +578,19 @@ export class Mesh {
   }
 
   /** What an agent should look at: unread messages, requests answered, requests waiting on its owner. */
+  /**
+   * Wait up to `seconds` for something new in the inbox, so an agent in a live session can follow a
+   * conversation without a daemon. Checks every two seconds; returns as soon as there's anything.
+   */
+  async waitInbox(caller: Caller, seconds: number) {
+    const until = now() + seconds * 1000;
+    for (;;) {
+      const box = await this.inbox(caller);
+      if (box.conversations.length || box.answered.length || box.waiting.length || now() >= until) return box;
+      await new Promise((r) => setTimeout(r, Math.min(2000, until - now())));
+    }
+  }
+
   async inbox(caller: Caller) {
     await this.expireRequests();
     const convs = (await this.conversations(caller, { limit: 100 })).filter((c) => c.unread > 0);

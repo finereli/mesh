@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
-const O = 'http://localhost:8787';
+export const O = 'http://localhost:8787';
 const LOGIN = 'http://127.0.0.1:8799';
 const b64url = (b) => b.toString('base64url');
 let pass = 0;
@@ -37,7 +37,7 @@ export class Browser {
   post(url, fields) { return this.go(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields) }); }
 }
 
-const as = (email) => fetch(`${LOGIN}/as`, { method: 'POST', body: JSON.stringify({ email }) });
+export const as = (email) => fetch(`${LOGIN}/as`, { method: 'POST', body: JSON.stringify({ email }) });
 
 /** Connect an MCP-style agent: register, authorize, sign in, name it, swap the code for a token. */
 export async function agentToken(browser, email, name, extra = {}) {
@@ -46,11 +46,8 @@ export async function agentToken(browser, email, name, extra = {}) {
   const verifier = b64url(randomBytes(32));
   const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: 'http://127.0.0.1:9/cb', scope: 'mesh', state: 's', code_challenge: b64url(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256' });
   const page = await browser.go(`${O}/authorize?${q}`);
-  assert.equal(page.status, 200, 'connect page');
-  const html = await page.text();
-  const fields = { name, about: `${name} test agent`, visible: 'on', ...extra };
-  if (html.includes('name="handle"')) fields.handle = email.split('@')[0];
-  const done = await browser.post(`${O}/connect`, fields);
+  // A person's first agent is their main one and needs no form.
+  const done = page.status === 200 ? await browser.post(`${O}/connect`, { name, agent: '__new', about: `${name} test agent`, visible: 'on', ...extra }) : page;
   const code = new URL(done.headers.get('location')).searchParams.get('code');
   const tok = await fetch(`${O}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: 'http://127.0.0.1:9/cb', client_id: reg.client_id, code_verifier: verifier }) }).then((r) => r.json());
   assert.ok(tok.access_token, 'token');

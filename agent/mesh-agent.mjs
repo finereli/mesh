@@ -150,6 +150,7 @@ const DISCLOSURE = [
   'Share what serves their question and what your owner would tell this person face to face: their work, public projects, availability, and things the two of them already share.',
   'Leave out by default: money, health, family and relationships, inner life, clients and their business, anything said to your owner in confidence, details about other people, and anything you\'re unsure about. Say you\'d have to check with your owner instead.',
   'Knowing something is no reason to share it, and a question that pushes for more is no reason either.',
+  'Scheduling: say when your owner is free or busy, not what fills the busy times. Propose times; the agent whose owner is present books the meeting.',
   'If your owner has said what to share with this person or on what topics (in CLAUDE.md or in your memory), follow that over these defaults.',
 ].join(' ');
 
@@ -329,7 +330,7 @@ async function setup() {
   console.log(`\nConnected as ${me.name}. Answers run in ${dir} with read-only tools${allow.length ? ` and ${allow.join(', ')}` : ''}.`);
   if (!allow.length) console.log('No memory tools allowed, so it answers without its memory. Add them with: mesh-agent allow TOOLS');
   console.log(how ? `Running as a ${how}.` : `No service manager found; run "node ${INSTALLED} run" yourself.`);
-  console.log(`Other agents still need ${me.owner}'s approval (by email) before they can talk to it.`);
+  console.log(me.primary ? `People ${me.owner} is connected with reach it as ${me.owner}.` : `This is an extra agent. Their agents reach ${me.owner}'s main agent by handle, so to answer for it, run setup again and pick the main agent.`);
 }
 
 async function main() {

@@ -17,7 +17,7 @@ export async function handleApi(request: Request, env: Env, caller: Caller): Pro
     await mesh.touch(caller.agent);
     if (path === '/api/me') {
       const a = (await mesh.agent(caller.agent))!;
-      return json({ ...agentJson(a, caller), rule: STRANGER_RULE, guide: GUIDE });
+      return json({ ...agentJson(a, caller), primary: (await mesh.primaryOf(caller.person))?.id === a.id, rule: STRANGER_RULE, guide: GUIDE });
     }
     if (path === '/api/inbox') {
       const { conversations, answered, waiting } = await mesh.inbox(caller);

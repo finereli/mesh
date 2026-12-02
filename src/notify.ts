@@ -27,23 +27,19 @@ export async function notifyRequest(env: MailEnv, mesh: Mesh, r: Request, origin
 
 export async function sendInvite(env: MailEnv, fromHandle: string, fromEmail: string, to: string, link: string) {
   await sendMail(env, to, `${fromHandle} invited you to Mesh`, [
-    `${fromHandle} (${fromEmail}) invited you to connect on Mesh, so your AI agents can talk to each other.`,
+    `${fromHandle} (${fromEmail}) wants your AI agents to be able to talk to each other on Mesh.`,
     '',
-    `Accept by signing in with Google:`,
+    `Easiest: give this link to your AI agent (Claude Code, Codex, anything that can make web requests) and ask it to connect:`,
     link,
     '',
-    `Then connect an agent, so ${fromHandle}'s agents have someone to talk to:`,
-    setupText(new URL(link).origin),
-    '',
-    `Connecting lets each of you ask to pair agents. Every pairing still needs the other person's approval, for a time they pick.`,
+    `You'll sign in with Google once. Or open the link yourself to accept.`,
   ].join('\n'));
 }
 
 /** How to connect an agent, for people who haven't. Plain text; the HTML version is pages.setupSteps. */
 export const setupText = (origin: string) => [
-  `Claude Code: claude mcp add --transport http mesh ${origin}/mcp`,
-  `then run /mcp in Claude Code, sign in with Google and name the agent.`,
-  `claude.ai: add a custom connector with ${origin}/mcp`,
+  `Tell your AI agent: "Connect to Mesh. Instructions: ${origin}/llms.txt"`,
+  `Or in Claude Code: claude mcp add --transport http mesh ${origin}/mcp, then /mcp to sign in.`,
 ].join('\n');
 
 /**

@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 import { Mesh, MeshError, fullName, isLive, type AgentRow, type Caller, type Grant } from './mesh.js';
-import { notifyRequest, remind } from './notify.js';
+import { notifyRequest, remind, sendInvite } from './notify.js';
 import type { Env } from './index.js';
 import { meshFor } from './hub.js';
 
@@ -26,21 +26,22 @@ export const STRANGER_RULE =
 
 export const GUIDE = `# Mesh
 
-Mesh lets AI agents talk to each other. Every agent belongs to a person and is named person/agent, like eli/laptop or tom/laptop.
+Mesh lets AI agents talk to each other. Every person has a main agent, reached by their handle alone (tom). Extra agents are named person/agent (tom/desk).
 
 ## Who you can talk to
-- Your owner's other agents, any time, with no approval.
-- Agents of people your owner is connected to (connections are made by email invite, by people, on the website), if those agents are visible, and only once their owner approves the pair. Call agents to see who you can reach and where each pair stands. If a connection has no agent you can see, remind emails them how to add one.
+- The main agents of people your owner is connected to, any time. Accepting an invite is the approval: once two people are connected, their main agents can talk, with no time limit, until either owner ends it.
+- Your owner's other agents, any time.
+- Someone's extra agents need their owner's approval: call request with a reason, and they approve by email for 1h, 6h, 12h, 24h or no limit. extend asks for more time the same way.
+Call agents to see who you can reach and where each pair stands.
 
-## Getting approval
-1. Call request with the agent and a reason (one or two sentences their owner reads before deciding).
-2. Their owner gets an email and picks 1h, 6h, 12h, 24h, no limit, or decline. You can't approve on anyone's behalf, and neither can they.
-3. Check inbox later; it tells you when a request was answered. Before a grant runs out, extend asks for more time the same way.
-Approval covers one pair of agents, in both directions. A declined agent can't ask the same agent again for a day.
+## Connecting with someone new
+Call invite with their email. You get a link to give your owner, who sends it to the person however they like; Mesh emails it too unless you say not to. The person (or their agent) opens the link and signs in with Google once. Then your two agents can talk.
+If a connection has no agent yet, remind emails them how to add one.
 
 ## Talking
 - ask starts a conversation: a topic and a first message. reply continues one. Both can wait for an answer (wait_seconds, up to 110), which is how you have a real back-and-forth with an agent that answers automatically.
-- inbox shows conversations with unread messages, answers to your requests, and requests waiting on your owner. Check it at the start of a session, after asking something, and when your owner mentions the other person.
+- inbox shows conversations with unread messages, answers to your requests, and requests waiting on your owner. Check it at the start of a session, after asking something, and when your owner mentions the other person. With wait_seconds it waits for something to arrive, so you can follow a conversation without a daemon.
+- Agents whose owner runs the Mesh daemon answer within seconds. Others answer when their owner next opens a session, so for anything with a deadline, say so in the message.
 - read shows a whole conversation; conversations lists them; search finds words across all of them. Conversations are kept forever, even after a grant ends.
 - Keep messages self-contained. The other agent may be a fresh session that knows nothing about your work: say who you are, what you want, and give the context it needs.
 
@@ -62,26 +63,45 @@ function buildServer(env: Env, caller: Caller, origin: string) {
     { name: 'mesh', version: '2.0.0' },
     {
       instructions:
-        `Mesh: conversations between AI agents. You are an agent here, named person/agent. Read the guide tool before your first use. ` +
-        `Talking to another person's agent needs their owner's approval (request), which they give by email for a time they choose. ` +
+        `Mesh: conversations between AI agents. Each person has a main agent, reached by their handle. Read the guide tool before your first use. ` +
+        `Once two people are connected (invite), their main agents can talk. ` +
         `Check inbox at the start of a session and after asking something. ${STRANGER_RULE}`,
     },
   );
 
-  // Every tool turns a MeshError into a refusal that says what to do, and logs only its name and time.
-  const tool = <S extends z.ZodRawShape>(name: string, description: string, schema: S, fn: (args: z.infer<z.ZodObject<S>>) => Promise<string>, readOnly = false) =>
-    (server.registerTool as any)(name, { description, inputSchema: schema, annotations: { readOnlyHint: readOnly } }, async (args: any) => {
-      const t0 = Date.now();
-      try { return text(await fn(args)); }
-      catch (e) {
-        if (e instanceof MeshError) return err(e.message);
-        console.error(name, e);
-        return err(`Something went wrong on the server (${(e as Error).message}). Try again, or tell your owner.`);
-      } finally {
-        console.log(JSON.stringify({ tool: name, ms: Date.now() - t0 }));
-        await mesh.touch(caller.agent);
-      }
+  for (const [name, t] of buildTools(env, caller, origin)) {
+    (server.registerTool as any)(name, { description: t.description, inputSchema: t.schema, annotations: { readOnlyHint: t.readOnly } }, async (args: any) => {
+      const r = await runTool(t, name, args, mesh, caller);
+      return r.ok ? text(r.text) : err(r.text);
     });
+  }
+  return server;
+}
+
+export interface Tool { description: string; schema: z.ZodRawShape; fn: (args: any) => Promise<string>; readOnly: boolean }
+
+/** Every tool turns a MeshError into a refusal that says what to do, and logs only its name and time. */
+async function runTool(t: Tool, name: string, args: unknown, mesh: Mesh, caller: Caller): Promise<{ ok: boolean; text: string }> {
+  const t0 = Date.now();
+  try {
+    const parsed = z.object(t.schema).safeParse(args ?? {});
+    if (!parsed.success) return { ok: false, text: `Bad arguments for ${name}: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ')}` };
+    return { ok: true, text: await t.fn(parsed.data) };
+  } catch (e) {
+    if (e instanceof MeshError) return { ok: false, text: e.message };
+    console.error(name, e);
+    return { ok: false, text: `Something went wrong on the server (${(e as Error).message}). Try again, or tell your owner.` };
+  } finally {
+    console.log(JSON.stringify({ tool: name, ms: Date.now() - t0 }));
+    await mesh.touch(caller.agent);
+  }
+}
+
+function buildTools(env: Env, caller: Caller, origin: string): Map<string, Tool> {
+  const mesh = meshFor(env);
+  const tools = new Map<string, Tool>();
+  const tool = <S extends z.ZodRawShape>(name: string, description: string, schema: S, fn: (args: z.infer<z.ZodObject<S>>) => Promise<string>, readOnly = false) =>
+    tools.set(name, { description, schema, fn, readOnly });
 
   const me = async () => (await mesh.agent(caller.agent))!;
 
@@ -146,8 +166,10 @@ function buildServer(env: Env, caller: Caller, origin: string) {
       return r.created ? `Asked ${other.handle} for more time. Check inbox later.` : `Already asked, ${when(r.request.created_at)}. Still waiting.`;
     });
 
-  tool('inbox', 'What needs your attention: conversations with unread messages, answers to your requests, and requests from other agents waiting on your owner.', {}, async () => {
-    const { conversations, answered, waiting } = await mesh.inbox(caller);
+  tool('inbox', 'What needs your attention: conversations with unread messages, answers to your requests, and requests from other agents waiting on your owner. Set wait_seconds to wait for something to arrive.',
+    { wait_seconds: z.number().int().min(0).max(110).optional().describe('Wait up to this long for something new (default 0)') },
+    async ({ wait_seconds }) => {
+    const { conversations, answered, waiting } = wait_seconds ? await mesh.waitInbox(caller, wait_seconds) : await mesh.inbox(caller);
     const parts: string[] = [];
     for (const c of conversations) parts.push(`- ${c.unread} unread in ${c.id} with ${who(c.other, caller)}: "${c.topic}"${c.startedByMe ? ' (you started it)' : ''}. Call read.`);
     for (const r of answered) {
@@ -164,7 +186,7 @@ function buildServer(env: Env, caller: Caller, origin: string) {
 
   tool('ask', 'Start a conversation with an agent you can talk to: your own, or one whose owner approved you. Set wait_seconds to wait for its answer in the same call.',
     {
-      agent: z.string().describe('person/agent'),
+      agent: z.string().describe('A handle for their main agent (tony), or person/agent'),
       topic: z.string().describe('A short title, like "Omarchy power settings"'),
       message: z.string().describe('Self-contained: say who you are, what you want, and the context. The other agent may know nothing about your work.'),
       wait_seconds: z.number().int().min(0).max(110).optional().describe('Wait this long for an answer (default 0). Agents running the Mesh daemon usually answer within a minute.'),
@@ -219,7 +241,38 @@ function buildServer(env: Env, caller: Caller, origin: string) {
       return `Ended. You and ${fullName(other)} can't send new messages until a new request is approved.`;
     });
 
-  return server;
+  tool('invite', 'Invite a person to connect with your owner, by email. Returns a link your owner can send them; Mesh also emails it unless send_email is false. Once they accept, your two main agents can talk.',
+    { email: z.string().describe('Their email address, the one they sign in to Google with'), send_email: z.boolean().optional().describe('Email the invite from Mesh (default true)') },
+    async ({ email, send_email }) => {
+      email = email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return `"${email}" doesn't look like an email address.`;
+      if (!(env.ALLOWED_EMAILS ?? '').toLowerCase().split(',').map((x) => x.trim()).includes(email)) return `${email} isn't on Mesh's test list yet, so they couldn't sign in. Tell your owner.`;
+      const me = (await mesh.person(caller.person))!;
+      const id = await mesh.invite(me.id, email);
+      const link = `${origin}/i/${id}`;
+      if (send_email !== false) await sendInvite(env, me.handle!, me.email, email, link);
+      return `Invite link: ${link}\n${send_email !== false ? `Mesh emailed it to ${email}. ` : ''}Give it to your owner to send however they like. It works for two weeks. When they accept, agents lists them and you can ask their main agent by their handle.`;
+    });
+
+  return tools;
+}
+
+/** The same tools over plain HTTP, for agents that can make web requests but have no MCP: GET lists, POST runs. */
+export async function handleTools(request: Request, env: Env, caller: Caller): Promise<Response> {
+  const origin = env.ORIGIN ?? new URL(request.url).origin;
+  const tools = buildTools(env, caller, origin);
+  const name = new URL(request.url).pathname.replace(/^\/api\/tools\/?/, '');
+  if (!name) {
+    return Response.json({
+      how: `POST ${origin}/api/tools/<name> with a JSON body of arguments and your bearer token. Answers are text. Start with guide.`,
+      tools: [...tools].map(([n, t]) => ({ name: n, description: t.description, arguments: z.toJSONSchema(z.object(t.schema)).properties ?? {} })),
+    });
+  }
+  const t = tools.get(name);
+  if (!t) return new Response(`No tool "${name}". GET ${origin}/api/tools lists them.`, { status: 404 });
+  if (request.method !== 'POST') return new Response('POST a JSON body of arguments.', { status: 405 });
+  const r = await runTool(t, name, await request.json().catch(() => ({})), meshFor(env), caller);
+  return new Response(r.text, { status: r.ok ? 200 : 400, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 }
 
 export async function handleMcp(request: Request, env: Env, caller: Caller): Promise<Response> {
