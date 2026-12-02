@@ -2,7 +2,7 @@
  * The rules, in one place: who can find whom, who can talk to whom, and what an agent can read.
  * Everything else (MCP tools, the daemon API, the web pages) calls into here.
  */
-import { newGrantKey, openText, randomId, sealText, unwrapGrantKey, wrapTo } from './crypto.js';
+import { newGrantKey, openText, openTextFrom, randomId, sealText, sealTextTo, unwrapGrantKey, wrapTo } from './crypto.js';
 
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
@@ -22,6 +22,8 @@ export class MeshError extends Error {}
 const fail = (msg: string): never => { throw new MeshError(msg); };
 
 const now = () => Date.now();
+/** Marks a reason sealed to its owner's public key. Older rows without it are plain text until sealOldReasons runs. */
+const SEALED = 's1:';
 const pair = (x: string, y: string) => (x < y ? [x, y] : [y, x]) as [string, string];
 export const fullName = (a: { handle: string; name: string }) => `${a.handle}/${a.name}`;
 export const isLive = (g: Grant, t = now()) => !g.ended_at && (g.ends_at === null || g.ends_at > t);
@@ -265,6 +267,35 @@ export class Mesh {
 
   request(id: string) { return this.one<Request>('SELECT * FROM requests WHERE id = ?', id); }
 
+  /** A request with its reason opened, for the owner of the agent it asks for. */
+  async requestFor(person: string, priv: string, id: string): Promise<Request | null> {
+    const r = await this.request(id);
+    if (!r || (await this.agent(r.to_agent))?.owner !== person) return null;
+    return (await this.openReasons(person, priv, [r]))[0]!;
+  }
+
+  /**
+   * Reasons are sealed to the answering owner's public key, so they open only with that owner's private key.
+   * A reason stored before sealing (no prefix) reads as it is until sealOldReasons gets to it.
+   */
+  private async openReasons<T extends Request>(person: string, priv: string, rows: T[]): Promise<T[]> {
+    const pub = rows.some((r) => r.reason.startsWith(SEALED)) ? (await this.person(person))!.pub : '';
+    return Promise.all(rows.map(async (r) => r.reason.startsWith(SEALED)
+      ? { ...r, reason: await openTextFrom(priv, pub, r.reason.slice(SEALED.length), `reason:${r.id}`).catch(() => '(unreadable)') }
+      : r));
+  }
+
+  /** Seal reasons written before they were sealed. Needs only public keys; a no-op once they're all done. */
+  async sealOldReasons() {
+    const rows = await this.all<{ id: string; reason: string; pub: string }>(
+      `SELECT r.id, r.reason, p.pub FROM requests r JOIN agents a ON a.id = r.to_agent JOIN people p ON p.id = a.owner
+       WHERE r.reason NOT LIKE '${SEALED}%' LIMIT 100`,
+    );
+    for (const r of rows) {
+      await this.run('UPDATE requests SET reason = ? WHERE id = ? AND reason = ?', SEALED + await sealTextTo(r.pub, r.reason, `reason:${r.id}`), r.id, r.reason);
+    }
+  }
+
   /** Ask to talk to another person's agent. Returns the request, or null when no approval is needed. */
   async ask(caller: Caller, other: AgentRow, kind: 'pair' | 'extend', reason: string): Promise<{ request: Request; created: boolean } | null> {
     reason = reason.trim();
@@ -283,15 +314,18 @@ export class Mesh {
     );
     if (declined) fail(`${fullName(other)}'s owner declined in the last day. You can ask again after ${new Date(declined.answered_at! + DAY).toISOString().slice(0, 16)}Z.`);
     const id = randomId('r_', 18);
+    const owner = (await this.person(other.owner))!;
     await this.run(
       "INSERT INTO requests (id, kind, from_agent, to_agent, reason, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
-      id, kind, caller.agent, other.id, reason, now(),
+      id, kind, caller.agent, other.id, SEALED + await sealTextTo(owner.pub, reason, `reason:${id}`), now(),
     );
-    return { request: (await this.request(id))!, created: true };
+    // The plain reason goes back to the caller once, for the email to the owner. It isn't stored readable.
+    return { request: { ...(await this.request(id))!, reason }, created: true };
   }
 
   /** Requests older than a day that nobody answered. */
-  expireRequests() {
+  async expireRequests() {
+    await this.sealOldReasons();
     return this.run("UPDATE requests SET status = 'expired', answered_at = ? WHERE status = 'pending' AND created_at < ?", now(), now() - DAY);
   }
 
@@ -325,12 +359,12 @@ export class Mesh {
     return (await this.request(requestId))!;
   }
 
-  pendingFor(person: string) {
-    return this.all<Request & { from_name: string; from_handle: string; to_name: string }>(
+  async pendingFor(person: string, priv: string) {
+    return this.openReasons(person, priv, await this.all<Request & { from_name: string; from_handle: string; to_name: string }>(
       `SELECT r.*, fa.name AS from_name, fp.handle AS from_handle, ta.name AS to_name FROM requests r
        JOIN agents fa ON fa.id = r.from_agent JOIN people fp ON fp.id = fa.owner JOIN agents ta ON ta.id = r.to_agent
        WHERE r.status = 'pending' AND ta.owner = ? AND r.created_at > ? ORDER BY r.created_at`, person, now() - DAY,
-    );
+    ));
   }
 
   // ---------- conversations ----------
@@ -510,6 +544,6 @@ export class Mesh {
       `SELECT r.*, fa.name AS from_name, fp.handle AS from_handle FROM requests r JOIN agents fa ON fa.id = r.from_agent JOIN people fp ON fp.id = fa.owner
        WHERE r.to_agent = ? AND r.status = 'pending'`, caller.agent,
     );
-    return { conversations: convs, answered, waiting };
+    return { conversations: convs, answered, waiting: await this.openReasons(caller.person, caller.priv, waiting) };
   }
 }

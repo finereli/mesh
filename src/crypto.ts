@@ -6,6 +6,8 @@
  *     sealed under a key derived from the login key, which login.finereli.com hands this server at sign-in.
  *   - Each grant (one approved pair of agents) has a random 32-byte key. It is stored once per person involved,
  *     wrapped to that person's public key, so approving works while the other side is offline.
+ *   - The reason on a request is sealed to the public key of the owner who answers it. The server reads it
+ *     once, while the asking agent's call is open, to email that owner.
  *   - Messages and conversation topics are sealed with the grant key: AES-256-GCM, random nonce, and an
  *     associated-data label naming what the blob is, so one kind can't be passed off as another.
  *   - An agent's OAuth grant carries its owner's private key (the OAuth library encrypts it under the token).
@@ -88,22 +90,34 @@ async function ecdh(privPkcs8: Uint8Array, pubRaw: Uint8Array): Promise<Uint8Arr
 
 export const newGrantKey = () => b64(randomBytes(32));
 
-/** Seal a grant key so only the holder of `pub`'s private key can open it. An ephemeral key does the exchange. */
-export async function wrapTo(pub: string, grantKey: string, grantId: string): Promise<string> {
+/** Seal bytes so only the holder of `pub`'s private key can open them. An ephemeral key does the exchange. */
+async function sealTo(pub: string, plain: Uint8Array, info: string, aad: string): Promise<string> {
   const eph = (await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])) as CryptoKeyPair;
   const ephPub = new Uint8Array((await crypto.subtle.exportKey('raw', eph.publicKey)) as ArrayBuffer);
   const ephPriv = new Uint8Array((await crypto.subtle.exportKey('pkcs8', eph.privateKey)) as ArrayBuffer);
   const pubRaw = unb64(pub);
-  const kek = await hkdf(await ecdh(ephPriv, pubRaw), concat(ephPub, pubRaw), 'mesh:grant-key');
-  return b64(concat(ephPub, await sealBytes(kek, unb64(grantKey), `grant-key:${grantId}`)));
+  const kek = await hkdf(await ecdh(ephPriv, pubRaw), concat(ephPub, pubRaw), info);
+  return b64(concat(ephPub, await sealBytes(kek, plain, aad)));
 }
 
-export async function unwrapGrantKey(priv: string, pub: string, wrapped: string, grantId: string): Promise<string> {
-  const blob = unb64(wrapped);
+async function openFrom(priv: string, pub: string, sealed: string, info: string, aad: string): Promise<Uint8Array> {
+  const blob = unb64(sealed);
   const ephPub = blob.subarray(0, 32);
-  const kek = await hkdf(await ecdh(unb64(priv), ephPub), concat(ephPub, unb64(pub)), 'mesh:grant-key');
-  return b64(await openBytes(kek, blob.subarray(32), `grant-key:${grantId}`));
+  const kek = await hkdf(await ecdh(unb64(priv), ephPub), concat(ephPub, unb64(pub)), info);
+  return openBytes(kek, blob.subarray(32), aad);
 }
+
+export const wrapTo = (pub: string, grantKey: string, grantId: string) =>
+  sealTo(pub, unb64(grantKey), 'mesh:grant-key', `grant-key:${grantId}`);
+
+export const unwrapGrantKey = async (priv: string, pub: string, wrapped: string, grantId: string) =>
+  b64(await openFrom(priv, pub, wrapped, 'mesh:grant-key', `grant-key:${grantId}`));
+
+/** Text for one person only, like the reason on a request to their agent: sealed to their public key. */
+export const sealTextTo = (pub: string, text: string, label: string) => sealTo(pub, enc.encode(text), 'mesh:to-person', label);
+
+export const openTextFrom = async (priv: string, pub: string, sealed: string, label: string) =>
+  dec.decode(await openFrom(priv, pub, sealed, 'mesh:to-person', label));
 
 // ---------- sealing text with a grant key ----------
 

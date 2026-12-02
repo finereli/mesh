@@ -214,14 +214,15 @@ const appHandler = {
 
       // The page an approval email links to.
       if (path.startsWith('/r/')) {
-        const s = await requireSession(env, request, url);
-        if (s instanceof Response) return s;
+        const sess = await session(env, request);
+        if (!sess) return startSignIn(env, url.origin, { next: url.pathname + url.search });
+        const s = sess.person;
         if (!s.handle) return redirect(`/handle?next=${encodeURIComponent(path)}`);
         const id = path.slice(3);
         await mesh.expireRequests();
-        const r = await mesh.request(id);
+        const r = await mesh.requestFor(s.id, sess.priv, id);
         const to = r && (await mesh.agent(r.to_agent));
-        if (!r || !to || to.owner !== s.id) return message('Not found', 'There\'s no request here for you.', 404);
+        if (!r || !to) return message('Not found', 'There\'s no request here for you.', 404);
         const from = (await mesh.agent(r.from_agent))!;
         if (request.method === 'POST') {
           const choice = String((await form()).get('choice') ?? '');

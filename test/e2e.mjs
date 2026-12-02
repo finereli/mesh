@@ -104,8 +104,11 @@ ok((await call(eliLaptop, 'agents')).text.includes('tom/laptop'), 'connected per
 ok((await call(eliLaptop, 'ask', { agent: 'tom/laptop', topic: 't', message: 'hi' })).error, 'cannot talk before approval');
 const req = await call(eliLaptop, 'request', { agent: 'tom/laptop', reason: 'Eli wants to compare Omarchy setups.' });
 ok(!req.error && req.text.includes('Asked'), 'request sent');
-ok((await call(tomLaptop, 'inbox')).text.includes('asked to talk to you'), 'target agent sees the pending request');
-const [r] = sql("SELECT id FROM requests WHERE status = 'pending'");
+ok((await call(tomLaptop, 'inbox')).text.includes('compare Omarchy setups'), 'target agent reads the reason in its inbox');
+const [r] = sql("SELECT id, reason FROM requests WHERE status = 'pending'");
+ok(r.reason.startsWith('s1:') && !r.reason.includes('Omarchy'), 'the reason is stored sealed');
+ok((await (await tomB.go(`${O}/r/${r.id}`)).text()).includes('compare Omarchy setups'), 'the approval page shows the reason to the target owner');
+ok((await (await tomB.go(`${O}/`)).text()).includes('compare Omarchy setups'), 'the dashboard shows the pending reason');
 ok((await eliB.post(`${O}/r/${r.id}`, { choice: '1h' })).status === 404, 'the requester\'s owner cannot approve');
 const approve = await tomB.post(`${O}/r/${r.id}`, { choice: '1h' });
 ok((await approve.text()).includes('Approved'), 'target owner approves for 1h');

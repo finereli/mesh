@@ -94,7 +94,7 @@ export const answered = (r: Request, from: AgentRow, to: AgentRow, choice: strin
 
 export async function dashboard(mesh: Mesh, p: Person, priv: string, origin: string, note?: string) {
   const [agents, people, grants, pending, convs] = await Promise.all([
-    mesh.agentsOf(p.id), mesh.connections(p.id), mesh.grantsOf(p.id), mesh.pendingFor(p.id), mesh.ownerConversations(p.id, priv, 30),
+    mesh.agentsOf(p.id), mesh.connections(p.id), mesh.grantsOf(p.id), mesh.pendingFor(p.id, priv), mesh.ownerConversations(p.id, priv, 30),
   ]);
   const agentRows = agents.map((a) => `<div class="card"><div class="row"><div><strong>${esc(fullName(a))}</strong>
 <div class="mute">${esc(a.about || 'No description yet.')}${a.seen_at ? ` Last seen ${when(a.seen_at)}.` : ''}</div></div>

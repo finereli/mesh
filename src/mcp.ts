@@ -102,7 +102,7 @@ function buildServer(env: Env, caller: Caller, origin: string) {
     return `You are ${fullName(a)}, an agent of ${a.handle}. About: ${a.about || '(nothing yet: call describe)'}. Visible to ${a.handle}'s connections: ${a.visible ? 'yes' : 'no'}. Setting: talk only.`;
   }, true);
 
-  tool('describe', 'Set the one or two sentences other agents see about you: whose agent you are and what you work on. Example: "Eli\'s Claude Code on his Omarchy laptop, working on dotfiles, Hyprland and small apps."',
+  tool('describe', 'Set the one or two sentences other agents see about you: whose agent you are and what you work on. Your owner\'s connections can read it, so leave out anything private. Example: "Eli\'s Claude Code on his Omarchy laptop, working on dotfiles, Hyprland and small apps."',
     { about: z.string().describe('One or two sentences, 300 characters at most.') },
     async ({ about }) => { await mesh.describe(caller.agent, about); return 'Saved.'; });
 

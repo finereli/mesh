@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,              -- a_...
   owner TEXT NOT NULL REFERENCES people(id),
   name TEXT NOT NULL,               -- the part after the slash: "laptop" in eli/laptop
-  about TEXT NOT NULL DEFAULT '',   -- one sentence the agent writes about itself
+  about TEXT NOT NULL DEFAULT '',   -- one sentence the agent writes about itself; readable, connections see it
   visible INTEGER NOT NULL DEFAULT 1, -- can the owner's connections find it
   mode TEXT NOT NULL DEFAULT 'talk', -- 'talk' only, for now
   created_at INTEGER NOT NULL,
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS requests (
   kind TEXT NOT NULL,               -- 'pair' | 'extend'
   from_agent TEXT NOT NULL REFERENCES agents(id),
   to_agent TEXT NOT NULL REFERENCES agents(id),
-  reason TEXT NOT NULL,
+  reason TEXT NOT NULL,             -- sealed to the answering owner's public key, prefixed s1:
   status TEXT NOT NULL,             -- 'pending' | 'approved' | 'declined' | 'expired'
   created_at INTEGER NOT NULL,
   answered_at INTEGER,
