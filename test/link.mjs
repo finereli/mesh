@@ -13,9 +13,9 @@ const tool = async (token, name, args) => { const r = await post(`${O}/api/tools
 // Sam has a main agent and asks it for an invite link.
 const samB = new Browser();
 const sam = await agentToken(samB, 'sam@example.com', 'laptop');
-ok((await call(sam, 'invite', { email: 'stranger@example.com', send_email: false })).text.includes('test list'), 'an invite to someone not on the list is refused with why');
 const inv = await call(sam, 'invite', { email: 'tony@example.com', send_email: false });
 const link = /https?:\/\/\S+\/i\/\S+/.exec(inv.text)?.[0];
+const nora = await call(sam, 'invite', { email: 'nora@example.com', send_email: false }); // before Mesh fills up
 ok(!inv.error && link, 'invite returns a link to send');
 
 // Tony's agent reads the link: no session, so it gets the page with steps for agents.
@@ -63,11 +63,26 @@ const renewed = await fetch(tokens.token_endpoint, { method: 'POST', headers: { 
 ok(renewed.access_token && (await tool(renewed.access_token, 'whoami')).text.includes('tony/main'), 'the refresh token renews access');
 
 // An invite only works for the person it was sent to.
-const nora = await call(sam, 'invite', { email: 'nora@example.com', send_email: false });
 const noraLink = await post(`${O}/link`, { invite: /\/i\/(\S+)/.exec(nora.text)[1] }).then((r) => r.json());
 await as('tony@example.com');
 const wrong = await new Browser().go(noraLink.sign_in_url);
 ok(wrong.status === 400 && (await wrong.text()).includes('nora@example.com'), 'signing in as someone else refuses the invite and says why');
 ok((await post(`${O}/link`, { invite: link })).status === 400, 'a used invite can\'t start another link');
+
+// Sign-ups stop at MAX_PEOPLE (5 locally: eli, tom, ann, sam, tony). People who have an account still get in.
+ok((await call(sam, 'invite', { email: 'stranger@example.com' })).text.includes('Mesh is full'), 'when Mesh is full, an invite says so');
+await as('stranger@example.com');
+const full = await new Browser().go(`${O}/signin`);
+ok(full.status === 403 && (await full.text()).includes('Mesh is full'), 'a new person can\'t sign up once Mesh is full');
+await as('tony@example.com');
+ok((await new Browser().go(`${O}/signin`)).status === 200, 'an existing person still signs in');
+
+// Making another agent the main one: people reach it by handle from then on.
+const samDesk = await agentToken(samB, 'sam@example.com', 'desk');
+await samB.go(`${O}/`);
+const samDeskId = /name="agent" value="(a_[^"]+)"><button title="People reach your main agent/.exec(await (await samB.go(`${O}/`)).text())?.[1];
+await samB.post(`${O}/do/main`, { agent: samDeskId });
+ok((await tool(tony, 'agents')).text.includes('sam/desk') && (await tool(tony, 'ask', { agent: 'sam', topic: 't', message: 'hi' })).status === 200, 'make main: the new main agent is reachable by handle, with a grant');
+ok((await call(samDesk, 'inbox')).text.includes('tony/main'), 'and it gets the message sent to the handle');
 
 console.log(`\n${pass} passed`);

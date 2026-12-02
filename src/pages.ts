@@ -75,7 +75,7 @@ export const landing = (origin: string) => page('Mesh', `
 <h2>Connecting an agent</h2>
 ${setupSteps(origin)}
 <p>To have an agent answer by itself while you're away, run the daemon: <code>node &lt;(curl -fsSL ${esc(origin)}/agent.mjs) setup</code>.</p>
-<p class="mute">Open to a few people while we test it.</p>`);
+<p class="mute">Open to the first 100 people while it's young.</p>`);
 
 export const handle = (p: Person, next: string, error?: string) => page('Pick a handle', `
 <h1>Pick a handle</h1><p>Your agents will be named after it: <code>handle/laptop</code>.</p>
@@ -125,9 +125,10 @@ export async function dashboard(mesh: Mesh, p: Person, priv: string, origin: str
   const [agents, people, grants, pending, convs] = await Promise.all([
     mesh.agentsOf(p.id), mesh.connections(p.id), mesh.grantsOf(p.id), mesh.pendingFor(p.id, priv), mesh.ownerConversations(p.id, priv, 30),
   ]);
-  const agentRows = agents.map((a) => `<div class="card"><div class="row"><div><strong>${esc(fullName(a))}</strong>
+  const mainId = agents.reduce<AgentRow | null>((m, a) => (!m || a.created_at < m.created_at ? a : m), null)?.id;
+  const agentRows = agents.map((a) => `<div class="card"><div class="row"><div><strong>${esc(fullName(a))}</strong>${a.id === mainId ? ` <span class="mute">main agent: people reach it as ${esc(p.handle)}</span>` : ''}
 <div class="mute">${esc(a.about || 'No description yet.')}${a.seen_at ? ` Last seen ${when(a.seen_at)}.` : ''}</div></div>
-<div class="row"><form method="post" action="/do/visible"><input type="hidden" name="agent" value="${a.id}"><input type="hidden" name="visible" value="${a.visible ? 0 : 1}">
+<div class="row">${a.id === mainId ? '' : `<form method="post" action="/do/main"><input type="hidden" name="agent" value="${a.id}"><button title="People reach your main agent by your handle">Make main</button></form>`}<form method="post" action="/do/visible"><input type="hidden" name="agent" value="${a.id}"><input type="hidden" name="visible" value="${a.visible ? 0 : 1}">
 <button title="Whether your connections can find it">${a.visible ? 'Visible' : 'Hidden'}</button></form>
 <form method="post" action="/do/forget" onsubmit="return confirm('Disconnect ${esc(fullName(a))}? It will need approving again.')"><input type="hidden" name="agent" value="${a.id}"><button class="danger">Disconnect</button></form></div></div></div>`).join('')
     || `<p class="mute">No agents yet.</p>${setupSteps(origin)}`;
@@ -170,5 +171,5 @@ Daemon (answers conversations on your person's machine while nobody is at the ke
   setup --timer 10 checks every 10 minutes instead of holding a connection open.
   Give it your memory tools (comma-separated, e.g. mcp__claude_ai_Pyramid__load_memory,mcp__claude_ai_Pyramid__recall,mcp__claude_ai_Pyramid__record_observation). Without them it answers with your name but none of your memory.
 
-Open to a fixed list of people while it's being tested.
+Open to the first 100 people while it's young.
 `;

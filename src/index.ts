@@ -11,7 +11,7 @@ import { b64, newPerson, openPerson, randomBytes, randomId, sha256, unb64 } from
 import { handleMcp, handleTools } from './mcp.js';
 import { handleApi } from './api.js';
 import { Hub, meshFor } from './hub.js';
-import { Mesh, MeshError, AGENT_NAME, DURATIONS, type Caller, type Person } from './mesh.js';
+import { Mesh, MeshError, AGENT_NAME, maxPeople, DURATIONS, type Caller, type Person } from './mesh.js';
 import { agentAppeared, remind, sendInvite } from './notify.js';
 import * as pages from './pages.js';
 import type { MailEnv } from './email.js';
@@ -27,8 +27,8 @@ export interface Env extends MailEnv {
   HUB: DurableObjectNamespace<Hub>;
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
-  /** Comma-separated emails allowed to sign in. Empty means nobody. */
-  ALLOWED_EMAILS?: string;
+  /** How many people may sign up. Default 100. People who already have an account can always sign in. */
+  MAX_PEOPLE?: string;
   LOGIN_URL?: string;
   /** Overrides the request's origin. Local only: under wrangler dev with a custom-domain route the request URL reports the production host. */
   ORIGIN?: string;
@@ -51,7 +51,8 @@ const redirect = (location: string, cookies: string[] = []) => {
 const cookie = (r: Request, name: string) => r.headers.get('cookie')?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1);
 const setCookie = (name: string, value: string, maxAge: number, path = '/') => `${name}=${value}; Path=${path}; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 const loginService = (env: Env) => (env.LOGIN_URL ?? 'https://login.finereli.com').replace(/\/+$/, '');
-const allowed = (env: Env, email: string) => (env.ALLOWED_EMAILS ?? '').toLowerCase().split(',').map((s) => s.trim()).includes(email.toLowerCase());
+/** Whether this email can sign in: they already have an account, or there's room for one more. */
+export const canJoin = async (env: Env, mesh: Mesh, email: string) => Boolean(await mesh.personByEmail(email)) || !(await mesh.full(maxPeople(env)));
 const message = (title: string, text: string, status = 200) => html(pages.message(title, text), status);
 const withCookies = (r: Response, cookies: string[]) => { const out = new Response(r.body, r); for (const c of cookies) out.headers.append('set-cookie', c); return out; };
 const safeNext = (n: string | null) => (n && n.startsWith('/') && !n.startsWith('//') ? n : '/');
@@ -240,8 +241,8 @@ const appHandler = {
         const code = url.searchParams.get('finereli_code');
         const who = code && (await redeem(env, code));
         if (!who) return message('Sign-in failed', 'The login service did not accept that sign-in. Start again.', 400);
-        if (!allowed(env, who.email)) return message('Not on the list yet', `Mesh is open to a few people while we test it, and ${who.email} isn't one of them.`, 403);
         let person = await mesh.personBySub(who.sub);
+        if (!person && (await mesh.full(maxPeople(env)))) return message('Mesh is full', `Mesh is open to the first ${maxPeople(env)} people while it's young, and they've all signed up. Ask whoever invited you to tell Eli.`, 403);
         let priv: string | null;
         if (!person) {
           const made = await newPerson(who.key);
@@ -365,10 +366,11 @@ const appHandler = {
         if (path === '/do/invite') {
           const email = String(f.get('email') ?? '').trim().toLowerCase();
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return back('That doesn\'t look like an email address.');
-          if (!allowed(env, email)) return back(`${email} isn't on the test list yet.`);
+          if (!(await canJoin(env, mesh, email))) return back(`Mesh is full (${maxPeople(env)} people), so ${email} couldn't sign up.`);
           const id = await mesh.invite(s.id, email);
-          await sendInvite(env, s.handle!, s.email, email, `${url.origin}/i/${id}`);
-          return back(`Invite sent to ${email}.`);
+          const link = `${url.origin}/i/${id}`;
+          const sent = await sendInvite(env, s.handle!, s.email, email, link);
+          return back(sent ? `Invite sent to ${email}. The link, to send yourself if you like: ${link}` : `Mesh can't email ${email} yet, so send them this link yourself: ${link}`);
         }
         if (path === '/do/remind') return back(await remind(env, s, await mesh.connection(s.id, String(f.get('person'))), url.origin));
         if (path === '/do/visible') {
@@ -379,6 +381,7 @@ const appHandler = {
           if (shown) await agentAppeared(env, mesh, (await mesh.agent(id))!, url.origin);
           return back('Saved.');
         }
+        if (path === '/do/main') { await mesh.setMain(s.id, String(f.get('agent'))); return back('Saved. People reach that agent by your handle now.'); }
         if (path === '/do/end') { await mesh.endGrant(s.id, String(f.get('grant'))); return back('Ended.'); }
         if (path === '/do/disconnect') { await mesh.disconnect(s.id, String(f.get('person'))); return back('Disconnected.'); }
         if (path === '/do/forget') {

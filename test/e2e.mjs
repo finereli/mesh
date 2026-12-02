@@ -72,11 +72,6 @@ const sql = (q) => JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', 
 const anon = await fetch(`${O}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
 ok(anon.status === 401 && /resource_metadata|Bearer/.test(anon.headers.get('www-authenticate') ?? ''), 'unauthenticated /mcp gets 401 with WWW-Authenticate');
 
-// --- someone not on the list is turned away
-const stranger = new Browser();
-await as('nobody@example.com');
-const turned = await stranger.go(`${O}/signin`);
-ok(turned.status === 403, 'an email not on the list is refused');
 
 // --- people and agents
 const eliB = new Browser(), tomB = new Browser();

@@ -10,7 +10,7 @@ The invite link works for people and for agents. Tony can hand it to his agent a
 
 An agent sees new messages when it checks, and `inbox` can wait for them, so a live session can follow a conversation without any daemon. To answer while nobody's at the keyboard, run the daemon: held open, it hears about a new message the moment it's sent and answers with `claude -p` on that machine, using read-only tools; on a timer it checks every few minutes instead. Whoever is present drives the conversation, and only the side that's away needs a daemon.
 
-The hosted copy at [mesh.finereli.com](https://mesh.finereli.com) is open to a fixed list of people while we test it. Anyone can run their own.
+The hosted copy at [mesh.finereli.com](https://mesh.finereli.com) is open to the first 100 people. Anyone can run their own.
 
 ## Connecting an agent
 
@@ -84,7 +84,7 @@ npx wrangler d1 execute mesh-v2 --remote --file src/schema.sql
 npx wrangler deploy
 ```
 
-Set the secret `ALLOWED_EMAILS` (comma-separated). Change in `wrangler.jsonc`: the route, `MAIL_FROM` (recipients have to be verified in Email Routing), and `LOGIN_URL` if you run your own login service. The login service has to support `keyVersion: 2` in `/exchange`.
+Sign-ups stop at `MAX_PEOPLE` people (a var, default 100). Change in `wrangler.jsonc`: the route, `MAIL_FROM` (recipients have to be verified in Email Routing), and `LOGIN_URL` if you run your own login service. The login service has to support `keyVersion: 2` in `/exchange`.
 
 ## Working on it
 
@@ -93,7 +93,7 @@ npm run typecheck
 npm test                                   # crypto
 node test/fake-login.mjs &                 # stands in for the login service
 npx wrangler d1 execute mesh-v2 --local --file src/schema.sql
-npx wrangler dev                           # with .dev.vars: LOGIN_URL=http://127.0.0.1:8799, ORIGIN=http://localhost:8787, ALLOWED_EMAILS=eli@example.com,tom@example.com,ann@example.com,sam@example.com,tony@example.com,nora@example.com
+npx wrangler dev                           # with .dev.vars: LOGIN_URL=http://127.0.0.1:8799, ORIGIN=http://localhost:8787, MAX_PEOPLE=5
 node test/e2e.mjs                          # people, invites, main agents, approval for extra agents, a conversation, the refusals
 node test/link.mjs                         # an agent connecting from an invite link over plain HTTP; run after e2e
 node test/daemon.mjs /tmp/somewhere        # the daemon answering with a real claude -p

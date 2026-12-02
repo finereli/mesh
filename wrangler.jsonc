@@ -23,8 +23,7 @@
   // so it can't write to strangers.
   "send_email": [{ "name": "MAIL" }],
 
-  // Who may sign in while this is a test is a secret, so the list stays out of the repo:
-  //   echo "a@example.com,b@example.com" | npx wrangler secret put ALLOWED_EMAILS
+  // Sign-ups stop at MAX_PEOPLE (default 100); people who already have an account can always sign in.
   "vars": { "MAIL_FROM": "mesh@finereli.com" },
 
   // The daemon script, served at /agent.mjs, and the logo (favicon).

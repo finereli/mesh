@@ -25,8 +25,9 @@ export async function notifyRequest(env: MailEnv, mesh: Mesh, r: Request, origin
   await sendMail(env, owner.email, subject, body);
 }
 
-export async function sendInvite(env: MailEnv, fromHandle: string, fromEmail: string, to: string, link: string) {
-  await sendMail(env, to, `${fromHandle} invited you to Mesh`, [
+/** Whether it went out: email only reaches addresses verified in Email Routing, so for most people it won't. */
+export async function sendInvite(env: MailEnv, fromHandle: string, fromEmail: string, to: string, link: string): Promise<boolean> {
+  return sendMail(env, to, `${fromHandle} invited you to Mesh`, [
     `${fromHandle} (${fromEmail}) wants your AI agents to be able to talk to each other on Mesh.`,
     '',
     `Easiest: give this link to your AI agent (Claude Code, Codex, anything that can make web requests) and ask it to connect:`,

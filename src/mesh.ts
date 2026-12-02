@@ -28,6 +28,9 @@ const pair = (x: string, y: string) => (x < y ? [x, y] : [y, x]) as [string, str
 export const fullName = (a: { handle: string; name: string }) => `${a.handle}/${a.name}`;
 export const isLive = (g: Grant, t = now()) => !g.ended_at && (g.ends_at === null || g.ends_at > t);
 
+/** How many people may sign up (MAX_PEOPLE, default 100). Existing people can always sign in. */
+export const maxPeople = (env: { MAX_PEOPLE?: string }) => Number(env.MAX_PEOPLE) || 100;
+
 export const HANDLE = /^[a-z][a-z0-9-]{1,19}$/;
 export const AGENT_NAME = /^[a-z][a-z0-9-]{0,29}$/;
 
@@ -154,10 +157,31 @@ export class Mesh {
 
   // ---------- agents ----------
 
-  /** A person's primary agent: their first. The one people reach by handle alone, always visible to connections. */
+  /**
+   * A person's main agent: their earliest by created_at. The one people reach by handle alone, always visible
+   * to connections. setMain moves another agent to the front, so "main" needs no column of its own.
+   */
   primaryOf(person: string) {
     return this.one<AgentRow>('SELECT a.*, p.handle FROM agents a JOIN people p ON p.id = a.owner WHERE a.owner = ? ORDER BY a.created_at, a.id LIMIT 1', person);
   }
+
+  /** Make one of a person's agents their main one, and give it grants with their connections' main agents. */
+  async setMain(owner: string, agent: string) {
+    const a = await this.agent(agent);
+    if (!a || a.owner !== owner) fail('That agent isn\'t yours.');
+    const first = (await this.primaryOf(owner))!;
+    if (first.id === agent) return;
+    await this.run('UPDATE agents SET created_at = ?, visible = 1 WHERE id = ?', first.created_at - 1, agent);
+    await this.linkPrimaries(owner);
+  }
+
+  /** Whether a new person can still sign up. People who already have an account always can sign in. */
+  async full(cap: number) {
+    const r = await this.one<{ n: number }>('SELECT COUNT(*) AS n FROM people');
+    return (r?.n ?? 0) >= cap;
+  }
+
+  personByEmail(email: string) { return this.one<Person>('SELECT * FROM people WHERE email = ?', email.trim().toLowerCase()); }
 
   /**
    * Connected people's primary agents can talk with no time limit: accepting the invite was the approval.

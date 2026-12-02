@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
-import { Mesh, MeshError, fullName, isLive, type AgentRow, type Caller, type Grant } from './mesh.js';
+import { Mesh, MeshError, fullName, maxPeople, isLive, type AgentRow, type Caller, type Grant } from './mesh.js';
 import { notifyRequest, remind, sendInvite } from './notify.js';
 import type { Env } from './index.js';
 import { meshFor } from './hub.js';
@@ -246,12 +246,12 @@ function buildTools(env: Env, caller: Caller, origin: string): Map<string, Tool>
     async ({ email, send_email }) => {
       email = email.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return `"${email}" doesn't look like an email address.`;
-      if (!(env.ALLOWED_EMAILS ?? '').toLowerCase().split(',').map((x) => x.trim()).includes(email)) return `${email} isn't on Mesh's test list yet, so they couldn't sign in. Tell your owner.`;
+      if (!(await mesh.personByEmail(email)) && (await mesh.full(maxPeople(env)))) return `Mesh is full (${maxPeople(env)} people), so ${email} couldn't sign up. Tell your owner.`;
       const me = (await mesh.person(caller.person))!;
       const id = await mesh.invite(me.id, email);
       const link = `${origin}/i/${id}`;
-      if (send_email !== false) await sendInvite(env, me.handle!, me.email, email, link);
-      return `Invite link: ${link}\n${send_email !== false ? `Mesh emailed it to ${email}. ` : ''}Give it to your owner to send however they like. It works for two weeks. When they accept, agents lists them and you can ask their main agent by their handle.`;
+      const sent = send_email !== false && (await sendInvite(env, me.handle!, me.email, email, link));
+      return `Invite link: ${link}\n${sent ? `Mesh emailed it to ${email} too. ` : send_email !== false ? `Mesh couldn't email ${email}, so your owner has to send it. ` : ''}Give it to your owner to send however they like (WhatsApp, email, anything). It works for two weeks. When they accept, agents lists them and you can ask their main agent by their handle.`;
     });
 
   return tools;
