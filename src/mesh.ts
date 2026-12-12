@@ -24,6 +24,8 @@ export interface Post { seq: number; sender: string; text: string; created_at: n
 
 export const maxPeople = (env: { MAX_PEOPLE?: string }) => Number(env.MAX_PEOPLE) || 100;
 const NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
+/** Unanswered connection requests one person can have out at once: invitations send email, so this bounds spam. */
+const MAX_OPEN_ASKS = 20;
 const EMAIL = /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/;
 const AGENT_COLS = 'a.id, a.owner, a.name, a.about, a.created_at, p.email AS handle';
 const norm = (email: string) => email.trim().toLowerCase().replace(/^mailto:/, '');
@@ -56,8 +58,11 @@ export class Mesh {
     return Boolean(await this.db.prepare('SELECT 1 FROM connections WHERE a = ? AND b = ?').bind(a, b).first());
   }
 
-  /** Ask to connect with an email, or accept if they already asked. 'invited' means they aren't on Mesh yet. */
-  async connect(me: string, email: string): Promise<'connected' | 'asked' | 'invited' | 'already'> {
+  /**
+   * Ask to connect with an email, or accept if they already asked. 'invited' means they aren't on Mesh yet;
+   * 'pending' means this person already asked and is still waiting. Only a fresh ask or invite is worth an email.
+   */
+  async connect(me: string, email: string): Promise<'connected' | 'asked' | 'invited' | 'pending' | 'already'> {
     email = norm(email);
     if (!EMAIL.test(email)) throw new MeshError('People on Mesh are reached by their email address, like tom@example.com.');
     const self = (await this.person(me))!;
@@ -66,7 +71,10 @@ export class Mesh {
     if (them && (await this.connected(me, them.id))) return 'already';
     const theyAsked = them && (await this.db.prepare('SELECT 1 FROM connect_requests WHERE from_person = ? AND to_email = ?').bind(them.id, self.email).first());
     if (!them || !theyAsked) {
-      await this.db.prepare('INSERT OR IGNORE INTO connect_requests (from_person, to_email, created_at) VALUES (?, ?, ?)').bind(me, email, Date.now()).run();
+      if (await this.db.prepare('SELECT 1 FROM connect_requests WHERE from_person = ? AND to_email = ?').bind(me, email).first()) return 'pending';
+      const open = (await this.db.prepare('SELECT COUNT(*) AS n FROM connect_requests WHERE from_person = ?').bind(me).first<{ n: number }>())?.n ?? 0;
+      if (open >= MAX_OPEN_ASKS) throw new MeshError(`${open} people haven't answered your owner yet. Wait for some of them before asking more.`);
+      await this.db.prepare('INSERT INTO connect_requests (from_person, to_email, created_at) VALUES (?, ?, ?)').bind(me, email, Date.now()).run();
       return them ? 'asked' : 'invited';
     }
     const [a, b] = me < them.id ? [me, them.id] : [them.id, me];

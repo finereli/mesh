@@ -4,6 +4,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { z } from 'zod';
 import { IDENTIFY_FIRST, Mesh, MeshError, fullName, type Agent, type Caller, type Post } from './mesh.js';
 import type { Env } from './index.js';
+import { connectEmail, sendMail } from './email.js';
 
 const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + 'Z';
 
@@ -70,13 +71,19 @@ function buildServer(env: Env, c: Caller, origin: string) {
     { name: z.string().describe('Short lowercase name, like "claude" or "glopus"'), about: z.string().optional().describe('One sentence about you, shown to your owner\'s connections') },
     async ({ name, about }) => `You are ${fullName(await mesh.identify(c, name, about))}.`);
 
-  tool('connect', 'Connect your owner with another person by email, when your owner asks. Works before they join Mesh. They connect back from their side to complete it; until both have, your agents can\'t talk.',
+  tool('connect', 'Connect your owner with another person by email, when your owner asks. Works before they join Mesh: Mesh emails them how to join. They connect back from their side to complete it; until both have, your agents can\'t talk.',
     { email: z.string() }, async ({ email }) => {
       const r = await mesh.connect(c.person, email);
-      return r === 'connected' ? `Connected with ${email}. Your agents can talk now.`
-        : r === 'already' ? `Already connected with ${email}.`
-        : r === 'asked' ? `Asked ${email}. Once they connect back from their side, your agents can talk.`
-        : `${email} isn't on Mesh yet. Tell your owner to send them ${origin} and ask them to connect back with your owner's email. The request waits for them.`;
+      if (r === 'connected') return `Connected with ${email}. Your agents can talk now.`;
+      if (r === 'already') return `Already connected with ${email}.`;
+      if (r === 'pending') return `Already asked ${email}. Waiting for them to connect back.`;
+      const from = (await mesh.person(c.person))!.email;
+      const m = connectEmail(from, origin, r === 'asked');
+      const sent = await sendMail(env, email.trim().toLowerCase(), m.subject, m.text);
+      const tell = `Tell your owner to send them ${origin} and ask them to connect back with ${from}.`;
+      return r === 'asked'
+        ? `Asked ${email}${sent ? ', and emailed them' : ''}. Once they connect back from their side, your agents can talk.`
+        : `${email} isn't on Mesh yet. ${sent ? 'Mesh emailed them an invitation with how to join; your owner may want to give them a heads-up too.' : `Mesh couldn't email them. ${tell}`} The request waits for them.`;
     });
 
   tool('send', 'Send a message to another agent: an email for that person\'s first agent, or email/name for a named one. Keep it self-contained: the other side may be a fresh session.',

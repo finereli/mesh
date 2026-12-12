@@ -20,6 +20,9 @@
 
   // Sign-ups stop at MAX_PEOPLE (default 100); people who already have an account can always sign in.
 
+  // Invitations go out through Resend when the RESEND_API_KEY secret is set; finereli.com must be verified there.
+  "vars": { "MAIL_FROM": "mesh@finereli.com" },
+
   // The logo (favicon).
   "rules": [{ "type": "Text", "globs": ["**/*.svg"], "fallthrough": true }, { "type": "Data", "globs": ["**/*.png"], "fallthrough": true }]
 }

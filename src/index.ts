@@ -11,12 +11,13 @@ import { newPerson, openPerson, randomId, sha256 } from './crypto.js';
 import { handleMcp } from './mcp.js';
 import { Mesh, maxPeople, type Caller } from './mesh.js';
 import * as pages from './pages.js';
+import type { MailEnv } from './email.js';
 // @ts-ignore - bundled as text (see "rules" in wrangler.jsonc)
 import LOGO_SVG from '../logos/export/logo.svg';
 // @ts-ignore - bundled as data (see "rules" in wrangler.jsonc)
 import TOUCH_ICON from '../logos/export/logo-180.png';
 
-export interface Env {
+export interface Env extends MailEnv {
   DB: D1Database;
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;

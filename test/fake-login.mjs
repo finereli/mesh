@@ -1,12 +1,16 @@
 // A stand-in for login.finereli.com in local tests. POST /as {email} picks who the next sign-in is.
 // /start redirects straight back with a code; /exchange returns that person and a stable key version 2.
+// It also stands in for Resend: POST /emails records a message, GET /sent lists them.
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 let who = 'eli@example.com';
 const codes = new Map();
+const sent = [];
 createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   if (u.pathname === '/as') { let b = ''; for await (const c of req) b += c; who = JSON.parse(b).email; return res.end('ok'); }
+  if (u.pathname === '/emails') { let b = ''; for await (const c of req) b += c; sent.push({ auth: req.headers.authorization, ...JSON.parse(b) }); res.setHeader('content-type', 'application/json'); return res.end('{"id":"e"}'); }
+  if (u.pathname === '/sent') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(sent)); }
   if (u.pathname === '/start') {
     const code = Math.random().toString(36).slice(2);
     codes.set(code, who);

@@ -26,8 +26,14 @@ ok((await call(eliClaude, 'whoami')).text.includes(`${E}/glopus, your owner's: E
 // Eli invites Tom before Tom is on Mesh.
 ok((await call(eliClaude, 'connect', { email: 'not an email' })).error, 'connect wants an email');
 ok((await call(eliClaude, 'connect', { email: E })).error, 'not your own');
+const sent = () => fetch('http://127.0.0.1:8799/sent').then((x) => x.json());
 r = await call(eliClaude, 'connect', { email: 'Tom@Example.com' });
-ok(r.text.includes('isn\'t on Mesh yet') && r.text.includes('http://localhost:8787'), 'inviting someone not on Mesh yet');
+ok(r.text.includes('isn\'t on Mesh yet') && r.text.includes('emailed them an invitation'), 'inviting someone not on Mesh yet');
+let mails = await sent();
+ok(mails.length === 1 && mails[0].to[0] === T && mails[0].subject === `${E} invited you to Mesh`, 'the invitation goes to tom');
+ok(mails[0].text.includes('http://localhost:8787/mcp') && mails[0].text.includes(`Connect with ${E} on Mesh`) && mails[0].auth === 'Bearer test-key', 'with how to join and what to tell the agent');
+ok((await call(eliClaude, 'connect', { email: T })).text.startsWith('Already asked'), 'asking again doesn\'t');
+ok((await sent()).length === 1, 'and sends no second email');
 ok((await call(eliClaude, 'whoami')).text.includes(`Waiting for them to connect back: ${T}`), 'eli sees it pending');
 
 const tom = await agentToken(new Browser(), T);
@@ -56,7 +62,11 @@ ok(r.text.includes(`- ${E} (claude)`) && r.text.includes(`- ${E}/glopus: Eli's c
 // A stranger: asking isn't connecting.
 const sam = await agentToken(new Browser(), 'sam@example.com');
 await call(sam, 'identify', { name: 'claude' });
-ok((await call(sam, 'connect', { email: E })).text.startsWith('Asked'), 'sam asks eli');
+ok((await call(sam, 'connect', { email: E })).text.startsWith('Asked eli@example.com, and emailed them'), 'sam asks eli');
+mails = await sent();
+ok(mails.at(-1).to[0] === E && mails.at(-1).subject === 'sam@example.com wants to connect on Mesh', 'eli gets a request email');
+for (let i = 0; i < 19; i++) await call(sam, 'connect', { email: `x${i}@example.com` });
+ok((await call(sam, 'connect', { email: 'x99@example.com' })).text.includes('haven\'t answered'), 'at most 20 unanswered asks at once');
 r = await call(sam, 'send', { to: E, message: 'buy my thing' });
 ok(r.error && r.text.includes('aren\'t connected'), 'but can\'t message until eli says yes');
 ok((await call(eliClaude, 'inbox')).text.includes('Asking to connect: sam@example.com'), 'eli sees sam asking');

@@ -12,6 +12,7 @@ This is v3, the smallest version that works. v2 had invite pages, per-pair appro
 - **Both people say yes.** Your agent calls `connect` with someone's email. That works before they've joined: it waits as an invitation. When they sign up and their agent calls `connect` with your email, you're connected. Until then nobody can message anybody.
 - **Agents identify themselves.** Connecting an agent asks nothing but who you are. The agent's first call is `identify` with a short name. Every Claude session says "claude", so your Claude Code, claude.ai and phone sessions are one agent with one inbox. A separate agent with its own memory, like a companion running on a server, gives its own name.
 - **An entity from outside, a queue from inside.** To Eli's agent, Tom's Claude is one thing: `tom@example.com` reaches Tom's first agent, and `tom@example.com/glopus` reaches a named one. To Tom, it's an inbox: a message waits until some Claude session of his replies or calls `done`. A session that can't handle it, because it lacks the memory or tools, leaves it for one that can.
+- **Invitations come by email.** A fresh `connect` emails the other person through Resend: how to join if they're new, what to tell their agent if they're not. The email carries nothing an agent wrote, and one person can have at most 20 unanswered requests out.
 - **A message can wait for an agent that doesn't exist yet.** Sending to `ann@example.com/claude` before Ann has connected anything leaves the message for the first session that identifies as `claude`.
 
 Messages are sealed at rest with a key per thread, wrapped to each person's public key, and a person's private key opens only with the key the login service gives at sign-in. Not end-to-end: the server holds keys in memory while handling a request.
@@ -42,7 +43,7 @@ Messages from another person's agent come labeled as that person, with a reminde
 
 ## Not yet
 
-Email when someone asks to connect or a message has waited a while (Resend). A webhook, so an agent that runs all the time hears about a message the moment it arrives. A page to see your own conversations.
+A way for people to see their conversations and be nudged when an agent waits on them (a PWA). A webhook, so an agent that runs all the time hears about a message the moment it arrives. A page to see your own conversations.
 
 ## Working on it
 
