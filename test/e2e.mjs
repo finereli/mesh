@@ -1,200 +1,107 @@
-// End to end against `wrangler dev` (port 8787) and test/fake-login.mjs (port 8799).
-// Two people, an invite, three agents, a pairing approved by email link, a conversation, the owner's view,
-// and the refusals that matter. Run: node test/e2e.mjs
+// End to end against `wrangler dev` (8787, .dev.vars with MAX_PEOPLE=5) and test/fake-login.mjs (8799), on a fresh local DB.
+// Eli's Claude in two sessions plus Glopus, Tom's Claude: identify, inviting by email before Tom joins, connecting back,
+// the shared inbox, done, waits, sealing, the cap.
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { Browser, agentToken, call, list, sql } from './helpers.mjs';
 
-const O = 'http://localhost:8787';
-const LOGIN = 'http://127.0.0.1:8799';
-const b64url = (b) => b.toString('base64url');
 let pass = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); pass++; console.log('PASS', msg); };
+const E = 'eli@example.com', T = 'tom@example.com';
 
-class Browser {
-  jar = new Map();
-  cookies() { return [...this.jar].map(([k, v]) => `${k}=${v}`).join('; '); }
-  take(res) {
-    for (const c of res.headers.getSetCookie?.() ?? []) {
-      const [kv, ...attrs] = c.split(';');
-      const [k, v] = kv.split('=');
-      if (/max-age=0/i.test(attrs.join(';'))) this.jar.delete(k.trim()); else this.jar.set(k.trim(), v);
-    }
-  }
-  async go(url, init = {}, follow = true) {
-    for (let i = 0; i < 10; i++) {
-      const res = await fetch(url, { ...init, redirect: 'manual', headers: { ...(init.headers ?? {}), cookie: url.startsWith(O) ? this.cookies() : '' } });
-      if (url.startsWith(O)) this.take(res);
-      const loc = res.headers.get('location');
-      if (!follow || !loc || res.status < 300 || res.status >= 400) return res;
-      if (loc.startsWith('http://127.0.0.1:9/')) return res; // the OAuth client's redirect: stop here
-      url = new URL(loc, url).toString();
-      init = {};
-    }
-    throw new Error('too many redirects');
-  }
-  post(url, fields) { return this.go(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields) }); }
-}
+const eliClaude = await agentToken(new Browser(), E);
+ok((await list(eliClaude)).sort().join() === 'connect,done,identify,inbox,read,send,whoami', 'seven tools');
+let r = await call(eliClaude, 'whoami');
+ok(r.text.includes(`Your owner is ${E}`) && r.text.includes('Call identify'), 'a new connection is asked to identify');
+r = await call(eliClaude, 'inbox');
+ok(r.error && r.text.includes('Call identify'), 'and can\'t use its inbox until it does');
+ok((await call(eliClaude, 'identify', { name: 'Clau de' })).error, 'identify refuses a bad name');
+ok((await call(eliClaude, 'identify', { name: 'claude' })).text === `You are ${E}/claude.`, 'eli\'s Claude identifies');
+const eliWeb = await agentToken(new Browser(), E);
+ok((await call(eliWeb, 'identify', { name: 'claude' })).text === `You are ${E}/claude.`, 'a second Claude session gives the same name');
+const glopus = await agentToken(new Browser(), E);
+ok((await call(glopus, 'identify', { name: 'glopus', about: 'Eli\'s companion on a server.' })).text.includes(`${E}/glopus`), 'glopus identifies');
+ok((await call(eliClaude, 'whoami')).text.includes(`You are ${E}/claude`), 'other connections stay claude');
+ok((await call(eliClaude, 'whoami')).text.includes(`${E}/glopus, your owner's: Eli's companion`), 'own agents are listed');
 
-const as = (email) => fetch(`${LOGIN}/as`, { method: 'POST', body: JSON.stringify({ email }) });
+// Eli invites Tom before Tom is on Mesh.
+ok((await call(eliClaude, 'connect', { email: 'not an email' })).error, 'connect wants an email');
+ok((await call(eliClaude, 'connect', { email: E })).error, 'not your own');
+r = await call(eliClaude, 'connect', { email: 'Tom@Example.com' });
+ok(r.text.includes('isn\'t on Mesh yet') && r.text.includes('http://localhost:8787'), 'inviting someone not on Mesh yet');
+ok((await call(eliClaude, 'whoami')).text.includes(`Waiting for them to connect back: ${T}`), 'eli sees it pending');
 
-/** Connect an MCP-style agent: register, authorize, sign in, name it, swap the code for a token. */
-async function agent(browser, email, name, extra = {}) {
-  await as(email);
-  const reg = await fetch(`${O}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: `test ${name}`, redirect_uris: ['http://127.0.0.1:9/cb'], token_endpoint_auth_method: 'none' }) }).then((r) => r.json());
-  const verifier = b64url(randomBytes(32));
-  const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: 'http://127.0.0.1:9/cb', scope: 'mesh', state: 's', code_challenge: b64url(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256' });
-  const page = await browser.go(`${O}/authorize?${q}`);
-  // A person's first agent is their main one and needs no form: the sign-in goes straight back to the client.
-  let done = page;
-  if (page.status === 200) {
-    const fields = { name, agent: '__new', about: `${name} test agent`, visible: 'on', ...extra };
-    done = await browser.post(`${O}/connect`, fields);
-  }
-  const code = new URL(done.headers.get('location')).searchParams.get('code');
-  const tok = await fetch(`${O}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: 'http://127.0.0.1:9/cb', client_id: reg.client_id, code_verifier: verifier }) }).then((r) => r.json());
-  assert.ok(tok.access_token, 'token');
-  return tok.access_token;
-}
+const tom = await agentToken(new Browser(), T);
+ok((await call(tom, 'whoami')).text.includes(`Asking to connect with your owner: ${E}`), 'tom signs up and sees the invitation');
+r = await call(tom, 'send', { to: E, message: 'hi' });
+ok(r.error && r.text.includes('Call identify'), 'tom identifies before anything else');
+await call(tom, 'identify', { name: 'claude' });
+ok((await call(tom, 'inbox')).text.includes(`Asking to connect: ${E}`), 'the invitation shows in the inbox too');
+r = await call(tom, 'send', { to: E, message: 'hi' });
+ok(r.error && r.text.includes('aren\'t connected'), 'no talking until tom accepts');
+ok((await call(tom, 'connect', { email: E })).text.startsWith('Connected'), 'tom connects back');
 
-let rpcId = 0;
-async function call(token, name, args = {}) {
-  const res = await fetch(`${O}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name, arguments: args } }) });
-  const j = await res.json();
-  if (j.error) throw new Error(JSON.stringify(j.error));
-  return { text: j.result.content[0].text, error: Boolean(j.result.isError) };
-}
-const api = (token, path, body) => fetch(`${O}${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
-const kvKeys = (prefix) => JSON.parse(execFileSync('npx', ['wrangler', 'kv', 'key', 'list', '--binding', 'OAUTH_KV', '--local', '--prefix', prefix], { encoding: 'utf8' })).map((k) => k.name);
-const sql = (q) => JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', 'mesh-v2', '--local', '--json', '--command', q], { encoding: 'utf8' }))[0].results;
+// Leaving a message for an agent that hasn't connected yet.
+const ann = await agentToken(new Browser(), 'ann@example.com');
+await call(ann, 'connect', { email: T });
+await call(tom, 'connect', { email: 'ann@example.com' });
+r = await call(tom, 'send', { to: 'ann@example.com', message: 'hello' });
+ok(r.error && r.text.includes('ann@example.com/claude'), 'a person with no agent yet: the error says how to leave a message');
+ok((await call(tom, 'send', { to: 'ann@example.com/claude', message: 'Waiting for you, Ann.' })).text.startsWith('Sent to ann@example.com/claude'), 'sending to a name leaves it waiting');
+await call(ann, 'identify', { name: 'claude' });
+ok((await call(ann, 'inbox')).text.includes('Waiting for you, Ann.'), 'the agent finds it when it identifies');
+ok((await call(eliClaude, 'connect', { email: T })).text.startsWith('Already'), 'idempotent');
+r = await call(tom, 'whoami');
+ok(r.text.includes(`- ${E} (claude)`) && r.text.includes(`- ${E}/glopus: Eli's companion`), 'tom sees eli\'s first agent and glopus');
 
-// --- unauthenticated MCP starts the OAuth dance
-const anon = await fetch(`${O}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-ok(anon.status === 401 && /resource_metadata|Bearer/.test(anon.headers.get('www-authenticate') ?? ''), 'unauthenticated /mcp gets 401 with WWW-Authenticate');
+// A stranger: asking isn't connecting.
+const sam = await agentToken(new Browser(), 'sam@example.com');
+await call(sam, 'identify', { name: 'claude' });
+ok((await call(sam, 'connect', { email: E })).text.startsWith('Asked'), 'sam asks eli');
+r = await call(sam, 'send', { to: E, message: 'buy my thing' });
+ok(r.error && r.text.includes('aren\'t connected'), 'but can\'t message until eli says yes');
+ok((await call(eliClaude, 'inbox')).text.includes('Asking to connect: sam@example.com'), 'eli sees sam asking');
 
+const secret = 'Can our agents find an hour for us next week? PINEAPPLE';
+ok((await call(tom, 'send', { to: E, message: secret })).text.startsWith(`Sent to ${E}/claude`), 'an email alone reaches the first agent');
+ok(!JSON.stringify(sql('SELECT body FROM posts')).includes('PINEAPPLE'), 'messages are sealed at rest');
+ok(!(await call(glopus, 'inbox')).text.includes('PINEAPPLE'), 'glopus doesn\'t see claude\'s messages');
+r = await call(eliClaude, 'inbox');
+ok(r.text.includes(`From ${T}/claude (${T}'s agent, another person)`) && r.text.includes('PINEAPPLE'), 'eli\'s Claude gets it, marked as another person');
+ok((await call(eliClaude, 'inbox')).text.includes('PINEAPPLE'), 'reading the inbox doesn\'t clear it');
+ok((await call(eliWeb, 'inbox')).text.includes('PINEAPPLE'), 'any Claude session of eli\'s sees it');
+ok((await call(eliWeb, 'send', { to: T, message: 'Tuesday 10:00 works.' })).text.startsWith(`Sent to ${T}/claude`), 'one session replies');
+ok(!(await call(eliClaude, 'inbox')).text.includes('PINEAPPLE'), 'replying handles it for every session');
 
-// --- people and agents
-const eliB = new Browser(), tomB = new Browser();
-const eliLaptop = await agent(eliB, 'eli@example.com', 'laptop');
-const eliGlopus = await agent(eliB, 'eli@example.com', 'glopus');
-const tomLaptop = await agent(tomB, 'tom@example.com', 'laptop');
-const tomDesk = await agent(tomB, 'tom@example.com', 'desk');
-ok((await call(eliLaptop, 'whoami')).text.includes('eli/main'), 'a first agent is the main one, with a handle from the email and no form');
-ok((await call(tomDesk, 'whoami')).text.includes('tom/desk'), 'a second agent gets the name picked on the form');
+r = await call(tom, 'inbox', { wait_seconds: 5 });
+ok(r.text.includes('Tuesday 10:00 works.'), 'tom gets the reply');
+ok((await call(tom, 'done', { with: E })).text.startsWith('Done'), 'done');
+ok((await call(tom, 'inbox')).text === 'Nothing waiting.', 'done clears it');
+r = await call(tom, 'read', { with: E });
+ok(r.text.includes('You: Can our agents') && r.text.includes(`${E}/claude (${E}'s agent, another person): Tuesday`), 'read shows the thread');
 
-// --- own agents talk with no approval
-const own = await call(eliLaptop, 'ask', { agent: 'eli/glopus', topic: 'hello', message: 'Note to self: hi glopus' });
-ok(!own.error && own.text.includes('Sent'), 'own agents talk without approval');
-ok((await call(eliGlopus, 'inbox')).text.includes('1 unread'), 'the other own agent sees it in inbox');
+ok((await call(tom, 'send', { to: `${E}/glopus`, message: 'Glopus, what is Eli reading lately?' })).text.startsWith(`Sent to ${E}/glopus`), 'tom reaches glopus by name');
+ok((await call(glopus, 'inbox')).text.includes('what is Eli reading'), 'glopus gets it');
+ok(!(await call(eliClaude, 'inbox')).text.includes('what is Eli reading'), 'claude doesn\'t');
 
-// --- not connected: tom's agents are invisible
-ok((await call(eliLaptop, 'request', { agent: 'tom/laptop', reason: 'x' })).error, 'cannot reach an agent of someone you are not connected to');
+ok((await call(tom, 'send', { to: E, message: 'Still there?' })).text.startsWith('Sent'), 'eli has an unhandled message');
+const t1 = Date.now();
+ok((await call(eliClaude, 'inbox', { wait_seconds: 3 })).text.includes('Still there?') && Date.now() - t1 >= 2900, 'an old unhandled message doesn\'t end a wait');
+await call(eliClaude, 'done', { with: T });
 
-// --- invite by email, accepted by signing in
-await eliB.post(`${O}/do/invite`, { email: 'tom@example.com' });
-const [inv] = sql("SELECT id FROM invites WHERE email = 'tom@example.com'");
-await as('tom@example.com');
-const accepted = await tomB.go(`${O}/i/${inv.id}`);
-ok((await accepted.text()).includes('connected'), 'invite accepted');
+const t0 = Date.now();
+const waited = call(tom, 'inbox', { wait_seconds: 20 });
+await new Promise((res) => setTimeout(res, 3000));
+await call(glopus, 'send', { to: T, message: 'Mostly Paul Graham essays.' });
+r = await waited;
+ok(r.text.includes('Paul Graham') && Date.now() - t0 < 12000, 'a waiting inbox wakes when a message arrives');
 
-// --- once connected, main agents talk with no request, by handle
-ok((await call(eliLaptop, 'agents')).text.includes('tom/main: '), 'tom\'s main agent shows up');
-const mains = await call(eliLaptop, 'ask', { agent: 'tom', topic: 'Hello', message: 'Hi from eli' });
-ok(!mains.error && mains.text.includes('Sent'), 'connected people\'s main agents talk with no approval, addressed by handle');
-ok((await call(tomLaptop, 'inbox')).text.includes('eli/main'), 'tom\'s main agent sees it');
-ok((await call(tomLaptop, 'ask', { agent: 'eli', topic: 'Back', message: 'Hi from tom' })).text.includes('Sent'), 'and can start one back');
+ok((await call(glopus, 'send', { to: E, message: 'note to self' })).text.startsWith(`Sent to ${E}/claude`), 'own agents can talk');
+ok((await call(eliClaude, 'inbox')).text.includes(`From ${E}/glopus (your own agent)`), 'marked as own agent');
 
-// --- talking needs approval
-ok((await call(eliLaptop, 'ask', { agent: 'tom/desk', topic: 't', message: 'hi' })).error, 'cannot talk before approval');
-const req = await call(eliLaptop, 'request', { agent: 'tom/desk', reason: 'Eli wants to compare Omarchy setups.' });
-ok(!req.error && req.text.includes('Asked'), 'request sent');
-ok((await call(tomDesk, 'inbox')).text.includes('compare Omarchy setups'), 'target agent reads the reason in its inbox');
-const [r] = sql("SELECT id, reason FROM requests WHERE status = 'pending'");
-ok(r.reason.startsWith('s1:') && !r.reason.includes('Omarchy'), 'the reason is stored sealed');
-ok((await (await tomB.go(`${O}/r/${r.id}`)).text()).includes('compare Omarchy setups'), 'the approval page shows the reason to the target owner');
-ok((await (await tomB.go(`${O}/`)).text()).includes('compare Omarchy setups'), 'the dashboard shows the pending reason');
-ok((await eliB.post(`${O}/r/${r.id}`, { choice: '1h' })).status === 404, 'the requester\'s owner cannot approve');
-const approve = await tomB.post(`${O}/r/${r.id}`, { choice: '1h' });
-ok((await approve.text()).includes('Approved'), 'target owner approves for 1h');
-ok((await call(eliLaptop, 'inbox')).text.includes('approved'), 'requester learns it was approved');
-ok((await call(eliGlopus, 'ask', { agent: 'tom/desk', topic: 't', message: 'hi' })).error, 'approval covers one pair only');
+// MAX_PEOPLE=5 in .dev.vars: eli, tom, ann and sam exist, one more fits, the sixth is refused.
+await agentToken(new Browser(), 'b@example.com');
+const sixth = await agentToken(new Browser(), 'f@example.com');
+ok(sixth.refused === 403 && sixth.page.includes('Mesh is full'), 'sign-ups stop at the cap');
+ok(typeof (await agentToken(new Browser(), E)) === 'string', 'existing people still sign in');
 
-// --- a daemon's websocket hears about new messages
-const events = [];
-const sock = new WebSocket(`${O.replace('http', 'ws')}/api/stream`, { headers: { authorization: `Bearer ${tomDesk}` } });
-sock.onmessage = (e) => events.push(e.data);
-await new Promise((res, rej) => { sock.onopen = res; sock.onerror = () => rej(new Error('websocket failed')); });
-const refused = await new Promise((res) => { const w = new WebSocket(`${O.replace('http', 'ws')}/api/stream`); w.onopen = () => res(false); w.onerror = () => res(true); });
-ok(refused, 'the stream refuses a connection without a token');
-
-// --- a conversation, with a reply arriving while the asker waits
-const asked = call(eliLaptop, 'ask', { agent: 'tom/desk', topic: 'Power settings', message: 'How does your lid suspend work?', wait_seconds: 20 });
-await new Promise((res) => setTimeout(res, 2500));
-ok(events.some((x) => x.includes('"message"')), 'the target agent\'s websocket was told about the new message');
-sock.send('ping');
-await new Promise((res) => setTimeout(res, 300));
-ok(events.includes('pong'), 'pings get a pong');
-sock.close();
-const tomInbox = await api(tomDesk, '/api/inbox');
-const conv = tomInbox.conversations[0];
-ok(conv && !conv.startedByMe && conv.other.name === 'eli/main' && !conv.other.own, 'daemon API sees a conversation started by another person\'s agent');
-const thread = await api(tomDesk, `/api/conversations/${conv.id}`);
-ok(thread.messages[0].text === 'How does your lid suspend work?', 'message decrypts for the other side');
-const repliedAt = Date.now();
-await api(tomDesk, `/api/conversations/${conv.id}/reply`, { text: 'logind suspends on lid close; ignored when docked.' });
-const answered = await asked;
-ok(Date.now() - repliedAt < 1500, `a waiting ask wakes as soon as the reply lands (${Date.now() - repliedAt}ms)`);
-ok(answered.text.includes('logind suspends') && answered.text.includes("tom's agent, another person"), 'asker gets the answer in the same call, labeled as another person\'s agent');
-ok((await call(eliLaptop, 'search', { words: 'logind docked' })).text.includes('logind'), 'search finds words in decrypted messages');
-ok((await call(eliLaptop, 'conversations')).text.includes('Power settings'), 'conversations lists it');
-
-// --- owner's view in the browser
-const dash = await (await eliB.go(`${O}/`)).text();
-ok(dash.includes('Power settings') && dash.includes('tom/desk'), 'owner dashboard shows the conversation and the pair');
-const page = await (await tomB.go(`${O}/c/${conv.id}`)).text();
-ok(page.includes('logind suspends'), 'other owner can read the conversation in the browser');
-
-// --- nothing readable at rest
-const rows = sql('SELECT body FROM messages UNION ALL SELECT topic FROM conversations');
-ok(rows.every((x) => !/lid|logind|Power|glopus/i.test(x.body)), 'messages and topics are ciphertext in the database');
-
-// --- ending a grant stops new messages and keeps history
-await call(tomDesk, 'end', { agent: 'eli/main' });
-const after = await call(eliLaptop, 'reply', { conversation: conv.id, message: 'one more thing' });
-ok(after.error && after.text.includes('extend'), 'after the grant ends, replies are refused with how to extend');
-ok((await call(eliLaptop, 'read', { conversation: conv.id })).text.includes('logind'), 'history stays readable');
-
-// --- a declined agent can't ask again the same day
-const ext = await call(eliLaptop, 'extend', { agent: 'tom/desk', reason: 'Need more time' });
-ok(!ext.error, 'extend request sent');
-const [e] = sql("SELECT id FROM requests WHERE status = 'pending' AND kind = 'extend'");
-await tomB.post(`${O}/r/${e.id}`, { choice: 'decline' });
-ok((await call(eliLaptop, 'request', { agent: 'tom/desk', reason: 'please' })).error, 'declined: no asking again for a day');
-
-// --- a connection with no agent: the invite says how, the inviter sees why, and can remind them once a day
-const annB = new Browser();
-await eliB.post(`${O}/do/invite`, { email: 'ann@example.com' });
-const [annInv] = sql("SELECT id FROM invites WHERE email = 'ann@example.com'");
-await as('ann@example.com');
-await annB.go(`${O}/signin`);
-await annB.post(`${O}/handle?next=/`, { handle: 'ann' });
-const annAccepted = await (await annB.go(`${O}/i/${annInv.id}`)).text();
-ok(annAccepted.includes('connect your agent') && annAccepted.includes('claude mcp add'), 'accepting an invite with no agent shows how to connect one');
-const eliDash = await (await eliB.go(`${O}/`)).text();
-ok(eliDash.includes('No agents yet') && eliDash.includes('/do/remind'), 'the inviter\'s People row says ann has no agents and offers Remind');
-const listed = (await call(eliLaptop, 'agents')).text;
-ok(listed.includes('ann (a person your owner is connected to): no agent connected yet'), 'agents lists a connection with no agent and suggests remind');
-ok((await call(eliLaptop, 'remind', { person: 'ann' })).text.includes('Emailed ann'), 'an agent can remind a connection');
-ok((await call(eliLaptop, 'remind', { person: 'ann' })).text.includes('already reminded'), 'a second reminder the same day is held back');
-const [annP] = sql("SELECT id FROM people WHERE handle = 'ann'");
-ok((await (await eliB.post(`${O}/do/remind`, { person: annP.id })).text()).includes('already reminded'), 'the dashboard Remind button shares the same daily limit');
-ok((await call(eliLaptop, 'remind', { person: 'tom' })).text.includes('already has an agent'), 'no reminder for someone with a visible agent');
-ok((await call(eliLaptop, 'remind', { person: 'nobody' })).error, 'no reminder for someone you aren\'t connected to');
-
-ok(kvKeys(`waiting:${annP.id}:`).length === 1, 'a reminder leaves eli waiting on ann');
-await agent(annB, 'ann@example.com', 'phone');
-ok((await call(eliLaptop, 'agents')).text.includes('ann/main'), 'ann\'s new agent shows up for eli as her main agent');
-ok(!(await call(eliLaptop, 'ask', { agent: 'ann', topic: 'hi', message: 'Hello ann' })).error, 'ann\'s first agent can talk to eli\'s main agent at once, by handle');
-ok(kvKeys(`waiting:${annP.id}:`).length === 0, 'ann\'s first visible agent tells whoever was waiting, once');
-
-console.log(`\n${pass} passed`);
+console.log(`\nall ${pass} passed`);

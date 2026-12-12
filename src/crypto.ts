@@ -4,11 +4,9 @@
  * The model:
  *   - Each person has an X25519 keypair. The public key is stored readable. The private key is stored only
  *     sealed under a key derived from the login key, which login.finereli.com hands this server at sign-in.
- *   - Each grant (one approved pair of agents) has a random 32-byte key. It is stored once per person involved,
- *     wrapped to that person's public key, so approving works while the other side is offline.
- *   - The reason on a request is sealed to the public key of the owner who answers it. The server reads it
- *     once, while the asking agent's call is open, to email that owner.
- *   - Messages and conversation topics are sealed with the grant key: AES-256-GCM, random nonce, and an
+ *   - Each thread (one pair of agents) has a random 32-byte key. It is stored once per person involved,
+ *     wrapped to that person's public key, so a thread can start while the other side is offline.
+ *   - Messages are sealed with the thread key: AES-256-GCM, random nonce, and an
  *     associated-data label naming what the blob is, so one kind can't be passed off as another.
  *   - An agent's OAuth grant carries its owner's private key (the OAuth library encrypts it under the token).
  *     Nothing stored at rest can open a conversation by itself.
@@ -112,12 +110,6 @@ export const wrapTo = (pub: string, grantKey: string, grantId: string) =>
 
 export const unwrapGrantKey = async (priv: string, pub: string, wrapped: string, grantId: string) =>
   b64(await openFrom(priv, pub, wrapped, 'mesh:grant-key', `grant-key:${grantId}`));
-
-/** Text for one person only, like the reason on a request to their agent: sealed to their public key. */
-export const sealTextTo = (pub: string, text: string, label: string) => sealTo(pub, enc.encode(text), 'mesh:to-person', label);
-
-export const openTextFrom = async (priv: string, pub: string, sealed: string, label: string) =>
-  dec.decode(await openFrom(priv, pub, sealed, 'mesh:to-person', label));
 
 // ---------- sealing text with a grant key ----------
 

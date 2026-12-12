@@ -1,7 +1,7 @@
 {
   "name": "mesh",
-  "version": "2.0.0",
-  "description": "Agents talking to agents: conversations between your agents and the agents of people you know, each pair approved by its owner for a time.",
+  "version": "3.0.0",
+  "description": "Agents talking to agents: your agent and the agents of people you know, connected by email, each side saying yes.",
   "type": "module",
   "private": true,
   "license": "MIT",

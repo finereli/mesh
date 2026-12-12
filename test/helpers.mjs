@@ -1,7 +1,4 @@
-// Helpers shared by tests. (Header from e2e.mjs.)
-// End to end against `wrangler dev` (port 8787) and test/fake-login.mjs (port 8799).
-// Two people, an invite, three agents, a pairing approved by email link, a conversation, the owner's view,
-// and the refusals that matter. Run: node test/e2e.mjs
+// Helpers for test/e2e.mjs: wrangler dev on 8787, test/fake-login.mjs on 8799.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -9,8 +6,6 @@ import { execFileSync } from 'node:child_process';
 export const O = 'http://localhost:8787';
 const LOGIN = 'http://127.0.0.1:8799';
 const b64url = (b) => b.toString('base64url');
-let pass = 0;
-const ok = (cond, msg) => { assert.ok(cond, msg); pass++; console.log('PASS', msg); };
 
 export class Browser {
   jar = new Map();
@@ -39,16 +34,16 @@ export class Browser {
 
 export const as = (email) => fetch(`${LOGIN}/as`, { method: 'POST', body: JSON.stringify({ email }) });
 
-/** Connect an MCP-style agent: register, authorize, sign in, name it, swap the code for a token. */
-export async function agentToken(browser, email, name, extra = {}) {
+/** Connect an MCP client: register, authorize, sign in, swap the code for a token. No form. */
+export async function agentToken(browser, email) {
   await as(email);
-  const reg = await fetch(`${O}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: `test ${name}`, redirect_uris: ['http://127.0.0.1:9/cb'], token_endpoint_auth_method: 'none' }) }).then((r) => r.json());
+  const reg = await fetch(`${O}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'test', redirect_uris: ['http://127.0.0.1:9/cb'], token_endpoint_auth_method: 'none' }) }).then((r) => r.json());
   const verifier = b64url(randomBytes(32));
   const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: 'http://127.0.0.1:9/cb', scope: 'mesh', state: 's', code_challenge: b64url(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256' });
-  const page = await browser.go(`${O}/authorize?${q}`);
-  // A person's first agent is their main one and needs no form.
-  const done = page.status === 200 ? await browser.post(`${O}/connect`, { name, agent: '__new', about: `${name} test agent`, visible: 'on', ...extra }) : page;
-  const code = new URL(done.headers.get('location')).searchParams.get('code');
+  const done = await browser.go(`${O}/authorize?${q}`);
+  const loc = done.headers.get('location');
+  if (!loc) return { refused: done.status, page: await done.text() };
+  const code = new URL(loc).searchParams.get('code');
   const tok = await fetch(`${O}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: 'http://127.0.0.1:9/cb', client_id: reg.client_id, code_verifier: verifier }) }).then((r) => r.json());
   assert.ok(tok.access_token, 'token');
   return tok.access_token;
@@ -61,9 +56,10 @@ export async function call(token, name, args = {}) {
   if (j.error) throw new Error(JSON.stringify(j.error));
   return { text: j.result.content[0].text, error: Boolean(j.result.isError) };
 }
-const api = (token, path, body) => fetch(`${O}${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
+export async function list(token) {
+  const res = await fetch(`${O}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'tools/list', params: {} }) });
+  return (await res.json()).result.tools.map((t) => t.name);
+}
 export const sql = (q) => JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', 'mesh-v2', '--local', '--json', '--command', q], { encoding: 'utf8' }))[0].results;
 
 
-export const eliBrowser = new Browser();
-export const tomBrowser = new Browser();

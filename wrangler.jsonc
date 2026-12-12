@@ -8,24 +8,18 @@
 
   "routes": [{ "pattern": "mesh.finereli.com", "custom_domain": true }],
 
-  // People, agents, grants, sealed conversations. Schema: src/schema.sql
+  // People, agents, connections, sealed threads. Schema: src/schema.sql
   //   npx wrangler d1 execute mesh-v2 --remote --file src/schema.sql
   "d1_databases": [{ "binding": "DB", "database_name": "mesh-v2", "database_id": "f8cfa5cf-2461-4b52-9040-d433d4a6a0b2" }],
 
   // The OAuth provider's token store, plus pending sign-ins.
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "3852508f7dfc46b9a05d3d3eafbf5e83" }],
 
-  // One Hub per person: daemons' websockets and waiting asks park there, and new messages wake them.
-  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
-
-  // Email for invites and approval requests. send_email only reaches addresses verified in Email Routing,
-  // so it can't write to strangers.
-  "send_email": [{ "name": "MAIL" }],
+  // v2's Hub (websockets) is gone.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }, { "tag": "v2", "deleted_classes": ["Hub"] }],
 
   // Sign-ups stop at MAX_PEOPLE (default 100); people who already have an account can always sign in.
-  "vars": { "MAIL_FROM": "mesh@finereli.com" },
 
-  // The daemon script, served at /agent.mjs, and the logo (favicon).
-  "rules": [{ "type": "Text", "globs": ["**/*.mjs", "**/*.svg"], "fallthrough": true }, { "type": "Data", "globs": ["**/*.png"], "fallthrough": true }]
+  // The logo (favicon).
+  "rules": [{ "type": "Text", "globs": ["**/*.svg"], "fallthrough": true }, { "type": "Data", "globs": ["**/*.png"], "fallthrough": true }]
 }
