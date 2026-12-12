@@ -18,8 +18,8 @@ export class MeshError extends Error {}
 
 export interface Person { id: string; sub: string; email: string; pub: string; sealed_priv: string; created_at: number }
 export interface Agent { id: string; owner: string; name: string; about: string; created_at: number; handle: string }
-/** Who is calling: from the OAuth grant. Grants made before v3 carry agent instead of conn. */
-export interface Caller { person: string; priv: string; conn?: string; agent?: string }
+/** Who is calling: from the OAuth grant. conn names the connection, which identify binds to an agent. */
+export interface Caller { person: string; priv: string; conn: string }
 export interface Post { seq: number; sender: string; text: string; created_at: number }
 
 export const maxPeople = (env: { MAX_PEOPLE?: string }) => Number(env.MAX_PEOPLE) || 100;
@@ -111,8 +111,8 @@ export class Mesh {
 
   /** The agent this caller speaks as, or null if the connection hasn't identified. */
   async whoIs(c: Caller): Promise<Agent | null> {
-    const row = c.conn ? await this.db.prepare('SELECT agent FROM bindings WHERE conn = ?').bind(c.conn).first<{ agent: string }>() : null;
-    const a = row ? await this.agent(row.agent) : !c.conn && c.agent ? await this.agent(c.agent) : null;
+    const row = await this.db.prepare('SELECT agent FROM bindings WHERE conn = ?').bind(c.conn).first<{ agent: string }>();
+    const a = row ? await this.agent(row.agent) : null;
     return a && a.owner === c.person ? a : null;
   }
 
@@ -128,7 +128,6 @@ export class Mesh {
   async identify(c: Caller, name: string, about?: string): Promise<Agent> {
     name = name.trim().toLowerCase();
     if (!NAME.test(name)) throw new MeshError('A name is lowercase letters, digits and dashes, up to 30, like "claude" or "glopus".');
-    if (!c.conn) throw new MeshError('This connection was made before identify existed. Disconnect Mesh, connect again, then identify.');
     await this.db.prepare('INSERT OR IGNORE INTO agents (id, owner, name, about, created_at) VALUES (?, ?, ?, ?, ?)')
       .bind(randomId('a_'), c.person, name, '', Date.now()).run();
     if (about?.trim()) await this.db.prepare('UPDATE agents SET about = ? WHERE owner = ? AND name = ?').bind(about.trim().slice(0, 300), c.person, name).run();

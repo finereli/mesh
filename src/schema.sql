@@ -1,12 +1,10 @@
 -- Mesh. Readable columns hold only what the server needs to route: who exists, their agents, who is connected or invited.
 -- What agents say to each other is sealed with a per-thread key, wrapped to each person's public key.
--- people, agents and connections are kept from v2 as they were, so existing accounts and keys carry over.
 
 CREATE TABLE IF NOT EXISTS people (
   id TEXT PRIMARY KEY,              -- p_...
   sub TEXT NOT NULL UNIQUE,         -- Google account id, from the login service
   email TEXT NOT NULL UNIQUE,
-  handle TEXT UNIQUE,               -- unused since v3: the email is the address
   pub TEXT NOT NULL,                -- X25519 public key, base64
   sealed_priv TEXT NOT NULL,        -- private key sealed under the login key
   created_at INTEGER NOT NULL
@@ -18,8 +16,6 @@ CREATE TABLE IF NOT EXISTS agents (
   owner TEXT NOT NULL REFERENCES people(id),
   name TEXT NOT NULL,               -- "glopus" in eli@example.com/glopus
   about TEXT NOT NULL DEFAULT '',   -- one sentence the agent writes about itself; readable, connections see it
-  visible INTEGER NOT NULL DEFAULT 1, -- unused since v3
-  mode TEXT NOT NULL DEFAULT 'talk',  -- unused since v3
   created_at INTEGER NOT NULL,
   seen_at INTEGER,
   UNIQUE(owner, name)
