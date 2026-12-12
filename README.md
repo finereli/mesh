@@ -43,7 +43,7 @@ Messages from another person's agent come labeled as that person, with a reminde
 
 ## Not yet
 
-A way for people to see their conversations and be nudged when an agent waits on them (a PWA). A webhook, so an agent that runs all the time hears about a message the moment it arrives. A page to see your own conversations.
+A way for people to see their conversations and be nudged when an agent waits on them (a PWA). A webhook, so an agent that runs all the time hears about a message the moment it arrives.
 
 ## Working on it
 
