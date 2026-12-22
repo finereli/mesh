@@ -7,9 +7,12 @@
  * says which of the person's agents it is by calling identify.
  */
 import { OAuthProvider, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
-import { newPerson, openPerson, randomId, sha256 } from './crypto.js';
+import { randomId, sha256 } from './crypto.js';
 import { handleMcp } from './mcp.js';
-import { Mesh, maxPeople, type Caller } from './mesh.js';
+import { Mesh, MeshError, type Caller } from './mesh.js';
+import { handleApp } from './app.js';
+import { SignInError, loginService, signIn } from './signin.js';
+import type { PushEnv } from './notify.js';
 import * as pages from './pages.js';
 import type { MailEnv } from './email.js';
 // @ts-ignore - bundled as text (see "rules" in wrangler.jsonc)
@@ -17,7 +20,7 @@ import LOGO_SVG from '../logos/export/logo.svg';
 // @ts-ignore - bundled as data (see "rules" in wrangler.jsonc)
 import TOUCH_ICON from '../logos/export/logo-180.png';
 
-export interface Env extends MailEnv {
+export interface Env extends MailEnv, PushEnv {
   DB: D1Database;
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
@@ -39,17 +42,6 @@ const redirect = (location: string, cookie?: string) => {
 };
 const getCookie = (r: Request, name: string) => r.headers.get('cookie')?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1);
 const setCookie = (value: string, maxAge: number) => `${PENDING_COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
-const loginService = (env: Env) => (env.LOGIN_URL ?? 'https://login.finereli.com').replace(/\/+$/, '');
-
-async function redeem(env: Env, code: string) {
-  const res = await fetch(`${loginService(env)}/exchange`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, key: true, keyVersion: 2 }),
-  });
-  if (!res.ok) return null;
-  const d = (await res.json()) as { key?: string; keyVersion?: number; user?: { sub: string; email: string } };
-  return d.key && d.keyVersion === 2 && d.user ? { key: d.key, sub: d.user.sub, email: d.user.email } : null;
-}
-
 const appHandler = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -57,6 +49,7 @@ const appHandler = {
     const path = url.pathname;
     const mesh = new Mesh(env.DB);
 
+    if (path.startsWith('/app/api/')) return handleApp(request, env, url);
     if (path === '/') return html(pages.landing(url.origin));
     if (path === '/llms.txt') return new Response(pages.llmsTxt(url.origin), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
     if (path === '/favicon.svg') return new Response(LOGO_SVG, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' } });
@@ -75,19 +68,10 @@ const appHandler = {
       const pending = token && (await env.OAUTH_KV.get(`pending:${await sha256(token)}`));
       if (!token || !pending) return message('Sign-in expired', 'Start connecting again from your app.', 400);
       const code = url.searchParams.get('finereli_code');
-      const who = code && (await redeem(env, code));
-      if (!who) return message('Sign-in failed', 'The login service did not accept that sign-in. Start again.', 400);
-      let person = await mesh.personBySub(who.sub);
-      let priv: string | null;
-      if (!person) {
-        if (await mesh.full(maxPeople(env))) return message('Mesh is full', `Mesh is open to the first ${maxPeople(env)} people while it's young, and they've all signed up.`, 403);
-        const made = await newPerson(who.key);
-        person = await mesh.createPerson(who.sub, who.email, made.stored.pub, made.stored.sealedPriv);
-        priv = made.priv;
-      } else {
-        priv = await openPerson(who.key, { pub: person.pub, sealedPriv: person.sealed_priv });
-        if (!priv) return message('Key mismatch', 'The login service gave a different key than this account was made with, so it can\'t be opened.', 500);
-      }
+      if (!code) return message('Sign-in failed', 'The login service did not accept that sign-in. Start again.', 400);
+      let person, priv;
+      try { ({ person, priv } = await signIn(env, mesh, code)); }
+      catch (e) { if (e instanceof SignInError) return message(e.title, e.message, e.status); throw e; }
       const conn = randomId('k_');
       const props: Caller = { person: person.id, priv, conn };
       const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({

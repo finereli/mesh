@@ -2,3 +2,7 @@ node_modules/
 .wrangler/
 .dev.vars
 dist/
+public/app/
+app/node_modules/
+app/.venv/
+app/dev-dist/

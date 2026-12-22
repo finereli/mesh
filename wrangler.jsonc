@@ -23,6 +23,13 @@
   // Invitations go out through Resend when the RESEND_API_KEY secret is set; finereli.com must be verified there.
   "vars": { "MAIL_FROM": "mesh@finereli.com" },
 
+  // The app (app/, built into public/app by `npm run build`). Static files under /app/ come straight from assets;
+  // anything else, /app/api/ included, falls through to the Worker.
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+
+  // Push to the app: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT secrets (app/scripts/vapid.mjs makes the pair).
+  // Without them push is off and the app says so.
+
   // The logo (favicon).
   "rules": [{ "type": "Text", "globs": ["**/*.svg"], "fallthrough": true }, { "type": "Data", "globs": ["**/*.png"], "fallthrough": true }]
 }

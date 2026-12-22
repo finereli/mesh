@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS people (
   id TEXT PRIMARY KEY,              -- p_...
   sub TEXT NOT NULL UNIQUE,         -- Google account id, from the login service
   email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL DEFAULT '',     -- from Google at sign-in; shown to connections and in notifications
   pub TEXT NOT NULL,                -- X25519 public key, base64
   sealed_priv TEXT NOT NULL,        -- private key sealed under the login key
   created_at INTEGER NOT NULL
@@ -77,3 +78,22 @@ CREATE TABLE IF NOT EXISTS handled (
   upto INTEGER NOT NULL,
   PRIMARY KEY (agent, thread)
 );
+
+-- The app's sign-ins. The cookie is a random token; the row holds its hash and the person's private key sealed
+-- under a key derived from the token, so the table alone opens nothing.
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,              -- sha256 of the cookie value
+  person TEXT NOT NULL REFERENCES people(id),
+  sealed_priv TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+-- One row per device that turned notifications on in the app (pwa-kit push, with a person column).
+CREATE TABLE IF NOT EXISTS push_subs (
+  endpoint TEXT PRIMARY KEY,
+  person TEXT NOT NULL REFERENCES people(id),
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_push_subs_person ON push_subs(person);

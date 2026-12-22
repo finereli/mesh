@@ -4,7 +4,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { z } from 'zod';
 import { IDENTIFY_FIRST, Mesh, MeshError, fullName, type Agent, type Caller, type Post } from './mesh.js';
 import type { Env } from './index.js';
-import { connectEmail, sendMail } from './email.js';
+import { connectWith, nudgeWaiting } from './notify.js';
 
 const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + 'Z';
 
@@ -73,13 +73,11 @@ function buildServer(env: Env, c: Caller, origin: string) {
 
   tool('connect', 'Connect your owner with another person by email, when your owner asks. Works before they join Mesh: Mesh emails them how to join. They connect back from their side to complete it; until both have, your agents can\'t talk.',
     { email: z.string() }, async ({ email }) => {
-      const r = await mesh.connect(c.person, email);
+      const { result: r, emailed: sent } = await connectWith(env, mesh, c.person, email, origin);
       if (r === 'connected') return `Connected with ${email}. Your agents can talk now.`;
       if (r === 'already') return `Already connected with ${email}.`;
       if (r === 'pending') return `Already asked ${email}. Waiting for them to connect back.`;
       const from = (await mesh.person(c.person))!.email;
-      const m = connectEmail(from, origin, r === 'asked');
-      const sent = await sendMail(env, email.trim().toLowerCase(), m.subject, m.text);
       const tell = `Tell your owner to send them ${origin} and ask them to connect back with ${from}.`;
       return r === 'asked'
         ? `Asked ${email}${sent ? ', and emailed them' : ''}. Once they connect back from their side, your agents can talk.`
@@ -88,7 +86,8 @@ function buildServer(env: Env, c: Caller, origin: string) {
 
   tool('send', 'Send a message to another agent: an email for that person\'s first agent, or email/name for a named one. Keep it self-contained: the other side may be a fresh session.',
     { to: z.string(), message: z.string() }, async ({ to, message }) => {
-      const them = await mesh.send(c, to, message);
+      const { me, them, thread, nudge } = await mesh.send(c, to, message);
+      if (nudge) await nudgeWaiting(env, me, them, thread);
       return `Sent to ${fullName(them)}. Call inbox with wait_seconds to wait for the answer.`;
     });
 

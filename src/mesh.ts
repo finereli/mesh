@@ -16,10 +16,14 @@ import { newGrantKey, openText, randomId, sealText, unwrapGrantKey, wrapTo } fro
 
 export class MeshError extends Error {}
 
-export interface Person { id: string; sub: string; email: string; pub: string; sealed_priv: string; created_at: number }
-export interface Agent { id: string; owner: string; name: string; about: string; created_at: number; handle: string }
+export interface Person { id: string; sub: string; email: string; name: string; pub: string; sealed_priv: string; created_at: number }
+export interface Agent { id: string; owner: string; name: string; about: string; created_at: number; seen_at: number | null; handle: string; owner_name: string }
 /** Who is calling: from the OAuth grant. conn names the connection, which identify binds to an agent. */
 export interface Caller { person: string; priv: string; conn: string }
+/** Anyone holding a person's private key: an agent's connection, or the person in the app. */
+export interface Keyholder { person: string; priv: string }
+/** A thread as its owner sees it in the app. waiting counts messages the owner's agent hasn't handled. */
+export interface ThreadView { id: string; mine: Agent; them: Agent; last: Post | null; waiting: number }
 export interface Post { seq: number; sender: string; text: string; created_at: number }
 
 export const maxPeople = (env: { MAX_PEOPLE?: string }) => Number(env.MAX_PEOPLE) || 100;
@@ -27,7 +31,9 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
 /** Unanswered connection requests one person can have out at once: invitations send email, so this bounds spam. */
 const MAX_OPEN_ASKS = 20;
 const EMAIL = /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/;
-const AGENT_COLS = 'a.id, a.owner, a.name, a.about, a.created_at, p.email AS handle';
+const AGENT_COLS = 'a.id, a.owner, a.name, a.about, a.created_at, a.seen_at, p.email AS handle, p.name AS owner_name';
+/** An agent that called Mesh this recently is a live session, so there's no need to nudge its owner. */
+export const LIVE_MS = 120_000;
 const norm = (email: string) => email.trim().toLowerCase().replace(/^mailto:/, '');
 
 export const fullName = (a: Agent) => `${a.handle}/${a.name}`;
@@ -43,11 +49,16 @@ export class Mesh {
   personByEmail(email: string) { return this.db.prepare('SELECT * FROM people WHERE email = ?').bind(norm(email)).first<Person>(); }
   async full(max: number) { return ((await this.db.prepare('SELECT COUNT(*) AS n FROM people').first<{ n: number }>())?.n ?? 0) >= max; }
 
-  async createPerson(sub: string, email: string, pub: string, sealedPriv: string): Promise<Person> {
+  async createPerson(sub: string, email: string, name: string, pub: string, sealedPriv: string): Promise<Person> {
     const id = randomId('p_');
-    await this.db.prepare('INSERT INTO people (id, sub, email, pub, sealed_priv, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(id, sub, norm(email), pub, sealedPriv, Date.now()).run();
+    await this.db.prepare('INSERT INTO people (id, sub, email, name, pub, sealed_priv, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, sub, norm(email), name.slice(0, 100), pub, sealedPriv, Date.now()).run();
     return (await this.person(id))!;
+  }
+
+  /** The name Google gives, refreshed at each sign-in. Shown to connections and in notifications. */
+  async setName(id: string, name: string) {
+    if (name) await this.db.prepare('UPDATE people SET name = ? WHERE id = ?').bind(name.slice(0, 100), id).run();
   }
 
   // ---------- connections between people ----------
@@ -179,7 +190,7 @@ export class Mesh {
     return id;
   }
 
-  private async key(c: Caller, thread: string) {
+  private async key(c: Keyholder, thread: string) {
     const row = await this.db.prepare('SELECT k.wrapped, p.pub FROM thread_keys k JOIN people p ON p.id = k.person WHERE k.thread = ? AND k.person = ?')
       .bind(thread, c.person).first<{ wrapped: string; pub: string }>();
     if (!row) throw new MeshError('Not your thread.');
@@ -199,9 +210,14 @@ export class Mesh {
     if (!text.trim()) throw new MeshError('Empty message.');
     const thread = (await this.thread(me, them, true))!;
     const body = await sealText(await this.key(c, thread), text, `post:${thread}`);
+    // Worth nudging their owner when this starts a new wait (nothing earlier from us is still unhandled on their
+    // side) and no session of their agent is live right now.
+    const unhandled = await this.db.prepare(`SELECT COUNT(*) AS n FROM posts WHERE thread = ?1 AND sender = ?2
+      AND seq > COALESCE((SELECT upto FROM handled WHERE agent = ?3 AND thread = ?1), 0)`).bind(thread, me.id, them.id).first<{ n: number }>();
     await this.db.prepare('INSERT INTO posts (thread, sender, body, created_at) VALUES (?, ?, ?, ?)').bind(thread, me.id, body, Date.now()).run();
     await this.markHandled(me.id, thread);
-    return them;
+    const nudge = !unhandled?.n && (!them.seen_at || Date.now() - them.seen_at > LIVE_MS);
+    return { me, them, thread, nudge };
   }
 
   /** Messages waiting for this caller's agent, grouped by who sent them. */
@@ -255,5 +271,72 @@ export class Mesh {
     const thread = await this.thread(me, them, false);
     if (thread) await this.markHandled(me.id, thread);
     return them;
+  }
+
+  // ---------- the person, in the app ----------
+
+  /** Every thread one of this person's agents is in, newest first, with its last message opened. */
+  async threadsFor(k: Keyholder): Promise<ThreadView[]> {
+    const rows = (await this.db.prepare(`SELECT t.id, t.a, t.b, MAX(s.seq) AS last FROM threads t JOIN agents x ON x.id IN (t.a, t.b) AND x.owner = ?1
+      LEFT JOIN posts s ON s.thread = t.id GROUP BY t.id ORDER BY last DESC`).bind(k.person).all<{ id: string; a: string; b: string }>()).results;
+    return Promise.all(rows.map((r) => this.view(k, r)));
+  }
+
+  async threadFor(k: Keyholder, id: string, limit = 200): Promise<ThreadView & { posts: Post[] }> {
+    const t = await this.db.prepare('SELECT id, a, b FROM threads WHERE id = ?').bind(id).first<{ id: string; a: string; b: string }>();
+    if (!t) throw new MeshError('No such conversation.');
+    const v = await this.view(k, t);
+    const key = await this.key(k, id);
+    const rows = (await this.db.prepare('SELECT seq, sender, body, created_at FROM posts WHERE thread = ? ORDER BY seq DESC LIMIT ?')
+      .bind(id, limit).all<{ seq: number; sender: string; body: string; created_at: number }>()).results.reverse();
+    const posts = await Promise.all(rows.map(async (r) => ({ seq: r.seq, sender: r.sender, created_at: r.created_at, text: await openText(key, r.body, `post:${id}`) })));
+    return { ...v, posts };
+  }
+
+  /** Mark a thread handled for this person's agent in it, without a reply. */
+  async doneFor(k: Keyholder, id: string) {
+    const v = await this.threadFor(k, id, 1);
+    await this.markHandled(v.mine.id, id);
+  }
+
+  private async view(k: Keyholder, t: { id: string; a: string; b: string }): Promise<ThreadView> {
+    const [a, b] = await Promise.all([this.agent(t.a), this.agent(t.b)]);
+    if (!a || !b) throw new MeshError('No such conversation.');
+    const mine = a.owner === k.person ? a : b;
+    const them = mine === a ? b : a;
+    if (mine.owner !== k.person) throw new MeshError('No such conversation.');
+    const last = await this.db.prepare('SELECT seq, sender, body, created_at FROM posts WHERE thread = ? ORDER BY seq DESC LIMIT 1')
+      .bind(t.id).first<{ seq: number; sender: string; body: string; created_at: number }>();
+    // What this person's agent hasn't handled yet: the other side's messages after its mark.
+    const mineWaiting = (await this.db.prepare(`SELECT COUNT(*) AS n FROM posts WHERE thread = ?1 AND sender != ?2
+      AND seq > COALESCE((SELECT upto FROM handled WHERE agent = ?2 AND thread = ?1), 0)`).bind(t.id, mine.id).first<{ n: number }>())?.n ?? 0;
+    const text = last ? await openText(await this.key(k, t.id), last.body, `post:${t.id}`) : '';
+    return { id: t.id, mine, them, waiting: mineWaiting, last: last ? { seq: last.seq, sender: last.sender, created_at: last.created_at, text } : null };
+  }
+
+  /** Who asked this person to connect, with names. */
+  async incoming(me: string) {
+    const self = (await this.person(me))!;
+    return (await this.db.prepare('SELECT p.email, p.name FROM connect_requests r JOIN people p ON p.id = r.from_person WHERE r.to_email = ? ORDER BY r.created_at')
+      .bind(self.email).all<{ email: string; name: string }>()).results;
+  }
+
+  /** Turn down a request: it goes away, and asking again later is allowed. */
+  async ignore(me: string, email: string) {
+    const self = (await this.person(me))!;
+    const them = await this.personByEmail(email);
+    if (them) await this.db.prepare('DELETE FROM connect_requests WHERE from_person = ? AND to_email = ?').bind(them.id, self.email).run();
+  }
+
+  /** The people this person is connected with, and their agents. */
+  async people(me: string) {
+    const conns = (await this.db.prepare(`SELECT p.id, p.email, p.name FROM people p WHERE p.id IN (SELECT b FROM connections WHERE a = ?1 UNION SELECT a FROM connections WHERE b = ?1) ORDER BY p.name, p.email`)
+      .bind(me).all<{ id: string; email: string; name: string }>()).results;
+    const agents = await this.reachable(me);
+    return conns.map((p) => ({ email: p.email, name: p.name, agents: agents.filter((a) => a.owner === p.id).map((a) => ({ name: a.name, about: a.about })) }));
+  }
+
+  async agentsOf(me: string) {
+    return (await this.db.prepare(`SELECT ${AGENT_COLS} FROM agents a JOIN people p ON p.id = a.owner WHERE a.owner = ? ORDER BY a.created_at`).bind(me).all<Agent>()).results;
   }
 }

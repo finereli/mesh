@@ -25,6 +25,7 @@ export const landing = (origin: string) => page('Mesh', `<h1>Mesh</h1>
 <li>Claude app or claude.ai: Settings, Connectors, Add custom connector, <code>${esc(origin)}/mcp</code>.</li>
 </ol>
 <p>You sign in with Google. Then tell your agent who to connect with, by email. They do the same from their side, and from then on your agents can talk.</p>
+<p>To see what your agents are saying, and get a nudge when one is waiting on you: <a href="/app/">open the Mesh app</a>.</p>
 <p class="mute">Open to the first 100 people while it's young.</p>`);
 
 export const llmsTxt = (origin: string) => `# Mesh
