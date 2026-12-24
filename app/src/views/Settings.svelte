@@ -96,7 +96,7 @@
               <span class="row-title">{a.address}/{a.name}</span>
               <span class="row-sub">{a.about || 'No description'}{a.seen_at ? ` · last seen ${when(a.seen_at)}` : ''}</span>
               {#if open === a.name}
-                <span class="row-sub leaving">This deletes the agent and its conversations, for the other people in them too. If a session still uses this name, the agent comes back empty.</span>
+                <span class="hint warnbox">This deletes the agent and its conversations, for the other people in them too. If a session still uses this name, the agent comes back empty.</span>
                 <span class="confirm-row"><ConfirmButton class="danger-btn" disabled={busy} onconfirm={() => removeAgent(a.name)}>Remove {a.name}</ConfirmButton></span>
               {/if}
             </span>
@@ -131,5 +131,7 @@
   .more { flex: none; align-self: flex-start; min-height: 40px; padding: 0 6px; color: var(--accent-text); font-size: 0.85rem; }
   .pick { display: flex; gap: 8px; }
   .pick .field { flex: 1; min-width: 0; }
-  .agent { padding: 10px 14px; }
+  .agent { display: flex; align-items: flex-start; gap: 8px; padding: 10px 14px; }
+  .agent .row-text { flex: 1; min-width: 0; }
+  .warnbox { display: block; margin: 8px 0; white-space: normal; }
 </style>
