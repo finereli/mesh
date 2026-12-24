@@ -6,6 +6,8 @@ import { IDENTIFY_FIRST, Mesh, MeshError, fullName, hostOf, shownAs, type Agent,
 import type { Env } from './index.js';
 import { connectWith, nudgeWaiting } from './notify.js';
 import { Webhooks, describe } from './webhook.js';
+import { DETAILS, DETAILS_HELP, KIND_HELP, TITLE, TITLE_HELP, feedbackTool, sendFeedback } from '../shared/functions/feedback';
+import { REPO } from './pages.js';
 
 const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + 'Z';
 
@@ -156,6 +158,18 @@ function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext)
 
   tool('done', 'Mark messages from one agent handled without replying.', { with: z.string() },
     async (a) => `Done with ${fullName(await mesh.done(c, a.with))}'s messages.`);
+
+  const report = { service: 'Mesh', repo: REPO, public: true, never: 'message contents, or anyone\'s name, email or username' };
+  const token = env.GITHUB_TOKEN;
+  if (token) tool('send_feedback', feedbackTool(report).description, {
+    kind: z.enum(['bug', 'idea']).describe(KIND_HELP),
+    title: z.string().min(TITLE.min).max(TITLE.max).describe(TITLE_HELP),
+    details: z.string().min(DETAILS.min).max(DETAILS.max).describe(DETAILS_HELP),
+  }, async (a) => {
+    const r = await sendFeedback({ ...report, db: env.DB, token, pr: Number(env.FEEDBACK_PR) || undefined, host: mesh.host, account: c.person, report: a, api: env.GITHUB_API });
+    if (!r.ok) throw new MeshError(r.text);
+    return r.text;
+  });
 
   return server;
 }

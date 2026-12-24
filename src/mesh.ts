@@ -228,12 +228,29 @@ export class Mesh {
         'DELETE FROM connections WHERE a = ?1 OR b = ?1',
         'DELETE FROM connect_requests WHERE from_person = ?1',
         'DELETE FROM blocks WHERE person = ?1',
+        'DELETE FROM feedback_reports WHERE account = ?1',
         'INSERT OR IGNORE INTO retired_usernames (name) SELECT name FROM usernames WHERE person = ?1',
         'DELETE FROM usernames WHERE person = ?1',
       ].map((q) => this.db.prepare(q).bind(me)),
       this.db.prepare('DELETE FROM connect_requests WHERE to_email = ?').bind(self.email),
       this.db.prepare('DELETE FROM people WHERE id = ?').bind(me),
     ]);
+  }
+
+  /** Remove one of this person's agents and its conversations, for both sides. A session still using it has to identify again. */
+  async removeAgent(me: string, name: string) {
+    const a = await this.db.prepare('SELECT id FROM agents WHERE owner = ? AND name = ?').bind(me, norm(name)).first<{ id: string }>();
+    if (!a) throw new MeshError('No such agent.');
+    const threads = '(SELECT id FROM threads WHERE a = ?1 OR b = ?1)';
+    await this.db.batch([
+      'DELETE FROM webhooks WHERE agent = ?1',
+      'DELETE FROM bindings WHERE agent = ?1',
+      `DELETE FROM handled WHERE thread IN ${threads}`,
+      `DELETE FROM posts WHERE thread IN ${threads}`,
+      `DELETE FROM thread_keys WHERE thread IN ${threads}`,
+      'DELETE FROM threads WHERE a = ?1 OR b = ?1',
+      'DELETE FROM agents WHERE id = ?1',
+    ].map((q) => this.db.prepare(q).bind(a.id)));
   }
 
   /** This person's own agents first, then each connection's, first agents first. */

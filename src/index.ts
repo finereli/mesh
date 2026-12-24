@@ -15,7 +15,7 @@ import { SignInError, loginService, signIn } from './signin.js';
 import type { PushEnv } from './notify.js';
 import { Webhooks, type WebhookEnv } from './webhook.js';
 import * as pages from './pages.js';
-import type { MailEnv } from './email.js';
+import { setNoMail, stopAddress, type MailEnv } from './email.js';
 // @ts-ignore - bundled as text (see "rules" in wrangler.jsonc)
 import LOGO_SVG from '../logos/export/logo.svg';
 // @ts-ignore - bundled as data (see "rules" in wrangler.jsonc)
@@ -27,6 +27,12 @@ export interface Env extends MailEnv, PushEnv, WebhookEnv {
   OAUTH_PROVIDER: OAuthHelpers;
   /** How many people may sign up. Default 100. People who already have an account can always sign in. */
   MAX_PEOPLE?: string;
+  /** Opens issues on FEEDBACK_REPO and comments there, nothing else. Without it agents aren't offered send_feedback. */
+  GITHUB_TOKEN?: string;
+  /** The pull request a session watches: each report leaves a comment on it, which wakes that session. */
+  FEEDBACK_PR?: string;
+  /** Local tests only. */
+  GITHUB_API?: string;
   LOGIN_URL?: string;
   /** Overrides the request's origin. Local only: under wrangler dev with a custom-domain route the request URL reports the production host. */
   ORIGIN?: string;
@@ -51,9 +57,20 @@ const appHandler = {
     const mesh = new Mesh(env.DB, hostOf(url.origin));
 
     if (path.startsWith('/app/api/')) return handleApp(request, env, url);
-    if (path === '/') return html(pages.landing(url.origin));
+    if (path === '/') return html(pages.landing(url.origin, Boolean(env.GITHUB_TOKEN)));
     if (path === '/wake') return html(pages.wake());
-    if (path === '/llms.txt') return new Response(pages.llmsTxt(url.origin), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    if (path === '/llms.txt') return new Response(pages.llmsTxt(url.origin, Boolean(env.GITHUB_TOKEN)), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    // Stopping emails. Opening the link only shows a button, because mail scanners open links; a mail app's own
+    // unsubscribe button POSTs here directly.
+    if (path === '/no-email') {
+      const token = url.searchParams.get('t') ?? '';
+      const email = await stopAddress(env, token);
+      if (!email) return message('That link doesn\'t work', 'Copy the whole link from the email and try again.', 400);
+      if (request.method !== 'POST') return html(pages.noEmail(email, token, 'ask'));
+      const again = url.searchParams.get('undo') === '1';
+      await setNoMail(env, email, !again);
+      return html(pages.noEmail(email, token, again ? 'on' : 'off'));
+    }
     if (path === '/favicon.svg') return new Response(LOGO_SVG, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' } });
     if (path === '/favicon.ico' || path === '/apple-touch-icon.png') return new Response(TOUCH_ICON, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
 

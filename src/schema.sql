@@ -142,3 +142,14 @@ CREATE TABLE IF NOT EXISTS webhooks (
   tries INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_webhooks_due ON webhooks(pending, held_until);
+
+-- People who asked Mesh not to email them, as sha256 of the address: enough to check one, not to read the list.
+CREATE TABLE IF NOT EXISTS no_mail (email_hash TEXT PRIMARY KEY);
+
+-- Which person's agent sent which public issue (pwa-kit feedback). Never shown in the issue.
+CREATE TABLE IF NOT EXISTS feedback_reports (
+  issue INTEGER PRIMARY KEY,        -- the GitHub issue's number
+  account TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_reports_account ON feedback_reports(account, created_at);

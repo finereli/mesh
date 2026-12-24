@@ -1,17 +1,44 @@
 /**
  * Email through Resend, so Mesh can write to people who aren't on it yet. Without RESEND_API_KEY nothing is
  * sent and callers say so. Never logs addresses or bodies.
+ *
+ * Every email carries a link that stops all of them. The link holds the address sealed under WEBHOOK_KEY, so nothing
+ * is stored until someone uses it and the address isn't readable in the URL.
  */
+import { b64, openText, sealText, sha256, unb64 } from './crypto.js';
 
-export interface MailEnv { RESEND_API_KEY?: string; RESEND_URL?: string; MAIL_FROM?: string }
+export interface MailEnv { DB: D1Database; WEBHOOK_KEY?: string; RESEND_API_KEY?: string; RESEND_URL?: string; MAIL_FROM?: string }
 
-export async function sendMail(env: MailEnv, to: string, subject: string, text: string): Promise<boolean> {
-  if (!env.RESEND_API_KEY) return false;
+const STOP = 'no-mail';
+const norm = (email: string) => email.trim().toLowerCase();
+
+async function stopLink(env: MailEnv, email: string, origin: string) {
+  const sealed = await sealText(env.WEBHOOK_KEY!, norm(email), STOP);
+  return `${origin}/no-email?t=${b64(new TextEncoder().encode(sealed)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+}
+
+/** The address a stop link is for, or null if it isn't one of ours. */
+export async function stopAddress(env: MailEnv, token: string): Promise<string | null> {
+  try { return await openText(env.WEBHOOK_KEY!, new TextDecoder().decode(unb64(token)), STOP); } catch { return null; }
+}
+
+export async function setNoMail(env: MailEnv, email: string, stop: boolean) {
+  await env.DB.prepare(stop ? 'INSERT OR IGNORE INTO no_mail (email_hash) VALUES (?)' : 'DELETE FROM no_mail WHERE email_hash = ?').bind(await sha256(norm(email))).run();
+}
+
+export async function sendMail(env: MailEnv, to: string, subject: string, body: string, origin: string): Promise<boolean> {
+  if (!env.RESEND_API_KEY || !env.WEBHOOK_KEY) return false;
+  if (await env.DB.prepare('SELECT 1 FROM no_mail WHERE email_hash = ?').bind(await sha256(norm(to))).first()) return false;
+  const stop = await stopLink(env, to, origin);
+  const text = `${body}
+Mesh is made by Eli Finer: ${origin}
+To stop all emails from Mesh: ${stop}
+`;
   try {
     const res = await fetch(env.RESEND_URL ?? 'https://api.resend.com/emails', {
       method: 'POST',
       headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: `Mesh <${env.MAIL_FROM ?? 'mesh@finereli.com'}>`, to: [to], subject, text }),
+      body: JSON.stringify({ from: `Mesh <${env.MAIL_FROM ?? 'mesh@finereli.com'}>`, to: [to], subject, text, headers: { 'List-Unsubscribe': `<${stop}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } }),
     });
     if (!res.ok) console.error(JSON.stringify({ mail: 'failed', status: res.status }));
     return res.ok;

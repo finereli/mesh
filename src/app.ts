@@ -116,6 +116,11 @@ export async function handleApp(request: Request, env: Env, url: URL): Promise<R
       return json({ ok: true });
     }
     if (path === '/people') return json({ people: await mesh.people(s.person), outgoing: (await mesh.requests(s.person)).outgoing, blocked: await mesh.blocked(s.person) });
+    if (path === '/agent/remove' && post) {
+      const { name } = await body<{ name?: string }>();
+      await mesh.removeAgent(s.person, name ?? '');
+      return json(await me(mesh, s.person, env));
+    }
     if (path === '/delete' && post) {
       if ((await body<{ confirm?: boolean }>()).confirm !== true) return fail('Not confirmed.');
       // Their agents' connections first: if this stops halfway, the account is still there to try again.

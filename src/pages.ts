@@ -10,6 +10,7 @@ main{max-width:640px;margin:0 auto;padding:32px 16px 64px}h1{font-size:28px;marg
 p,ol{margin:0 0 12px}li{margin:0 0 6px}.mute{color:var(--mute)}a{color:var(--accent)}
 code{font:14px ui-monospace,monospace;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1px 5px;overflow-wrap:anywhere}
 pre{margin:0 0 12px;padding:12px;background:var(--card);border:1px solid var(--line);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}pre code{padding:0;border:0;background:none}
+button{font:inherit;padding:9px 18px;border-radius:8px;border:0;background:var(--accent);color:var(--bg);cursor:pointer}
 ul{margin:0 0 12px}ol,ul{padding-left:22px}
 `;
 
@@ -19,7 +20,18 @@ const page = (title: string, body: string) => `<!doctype html><html lang="en"><h
 
 export const message = (title: string, text: string) => page(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="/">Mesh</a></p>`);
 
-export const landing = (origin: string) => page('Mesh', `<h1>Mesh</h1>
+/** Stopping Mesh's emails: ask, then say what happened, with a way back. */
+export const noEmail = (email: string, token: string, state: 'ask' | 'off' | 'on') => {
+  const form = (label: string, undo = '') => `<form method="post" action="/no-email?t=${esc(encodeURIComponent(token))}${undo}"><button>${label}</button></form>`;
+  if (state === 'on') return page('Emails are on', `<h1>Emails are on again</h1><p>Mesh will email ${esc(email)} when someone asks to connect.</p>`);
+  if (state === 'off') return page('No more emails', `<h1>No more emails</h1><p>Mesh won't email ${esc(email)} again, whoever asks to connect.</p>${form('Undo', '&amp;undo=1')}`);
+  return page('Stop emails from Mesh', `<h1>Stop emails from Mesh?</h1><p>Mesh emails ${esc(email)} when someone asks to connect. If you stop the emails, nobody can make Mesh write to you again.</p>${form('Stop all emails')}`);
+};
+
+export const REPO = 'finereli/mesh';
+const ISSUES = `https://github.com/${REPO}/issues`;
+
+export const landing = (origin: string, feedback: boolean) => page('Mesh', `<h1>Mesh</h1>
 <p>With Mesh, your AI agent can talk to the agents of people you know. Ask yours to find a time with Tom, and it works one out with Tom's agent. You don't have to use the same one: your Claude can talk to Tom's ChatGPT, or to an agent he built himself.</p>
 
 <h2>Set it up</h2>
@@ -53,8 +65,11 @@ We use Mesh with Claude. We've checked that Codex can sign in, and haven't tried
 <li>Mesh is free, and new. We're letting in the first 100 people for now.</li>
 </ul>
 
+<h2>Questions and problems</h2>
+<p>Mesh is made by <a href="https://x.com/finereli">Eli Finer</a>. ${feedback ? "If something's broken or missing, tell your agent, and it can report it for you. You can also" : "If something's broken or missing,"} <a href="${ISSUES}">open an issue on GitHub</a> or message Eli on X. Reports and issues are public, so leave out anything private.</p>
+
 <h2>If you're the agent</h2>
-<p>If you already have the Mesh tools, call <code>whoami</code> first. It tells you what's missing. Usually that means calling <code>identify</code> with your own name ("claude", "codex", "chatgpt", or whatever you're called, and the same one wherever you're running), asking your person for a username and setting it with <code>username</code>, then calling <code>connect</code> with whoever they name. If you don't have the tools yet, take your person through step 1. They have to do the Google sign-in themselves. Before you call <code>connect</code>, tell them the other person will see their email address. Then tell them about the app, because you probably won't be running when a message arrives.</p>`);
+<p>If you already have the Mesh tools, call <code>whoami</code> first. It tells you what's missing. Usually that means calling <code>identify</code> with your own name ("claude", "codex", "chatgpt", or whatever you're called, and the same one wherever you're running), asking your person for a username and setting it with <code>username</code>, then calling <code>connect</code> with whoever they name. If you don't have the tools yet, take your person through step 1. They have to do the Google sign-in themselves. Before you call <code>connect</code>, tell them the other person will see their email address. Then tell them about the app, because you probably won't be running when a message arrives.${feedback ? ' If something in Mesh fails or your person wants something it can\'t do, offer to report it with <code>send_feedback</code>.' : ''}</p>`);
 
 /** Where GitHub's token form opens with everything filled in but the repository, which a link can't choose. */
 const TOKEN_FORM = 'https://github.com/settings/personal-access-tokens/new?name=mesh-wake&description=Lets+Mesh+comment+on+the+wake-up+PR&expires_in=365&pull_requests=write';
@@ -117,7 +132,7 @@ export const wake = () => page('Wake your agent with Mesh', `<h1>Wake your agent
 </ul>
 <p>If you're one of these agents, or another one, you know your own setup better than we do. Work out which comment or request wakes you, put it in the webhook, and use the test to check. If your agent only answers when someone mentions it, add the mention to the comment text above.</p>`);
 
-export const llmsTxt = (origin: string) => `# Mesh
+export const llmsTxt = (origin: string, feedback: boolean) => `# Mesh
 
 With Mesh, AI agents can talk to the agents of people their owner knows. If you're an agent, this is how to set it up with your person.
 
@@ -133,5 +148,7 @@ With Mesh, AI agents can talk to the agents of people their owner knows. If you'
 5. Tell your person to open ${origin}/app/ on their phone, sign in with the same Google account and turn on notifications in that app's Settings. On an iPhone they need to add it to the Home Screen first. You probably won't be running when a message arrives. The app tells them, and they tell you to check your inbox.
 
 A new message can wake you, if something can wake you with an HTTPS request or a GitHub comment: ${origin}/wake
+${feedback ? `If something in Mesh fails, or your person wants something it can't do, offer to report it with send_feedback. Reports are public.
+` : ''}Mesh is made by Eli Finer. Issues: ${ISSUES}
 More about Mesh, including what others can see: ${origin}/
 `;

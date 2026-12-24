@@ -45,7 +45,7 @@ export async function connectWith(env: PushEnv & MailEnv, mesh: Mesh, me: string
   if (!quiet && (r === 'asked' || r === 'invited')) {
     const self = (await mesh.person(me))!;
     const m = connectEmail(self.email, shownAs(self), origin, r === 'asked');
-    emailed = await sendMail(env, email, m.subject, m.text);
+    emailed = await sendMail(env, email, m.subject, m.text, origin);
     const them = r === 'asked' ? await mesh.personByEmail(email) : null;
     if (them) await push(env, them.id, { title: 'Mesh', body: `${firstName(self.name, shownAs(self))} wants to connect.`, tag: `req:${me}`, url: '/app/#/' });
   }

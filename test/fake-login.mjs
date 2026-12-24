@@ -10,6 +10,8 @@ const codes = new Map();
 const sent = [];
 const pushed = [];
 const hooks = [];
+const issues = [];
+const comments = [];
 const server = createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   if (u.pathname === '/as') { let b = ''; for await (const c of req) b += c; who = JSON.parse(b).email; return res.end('ok'); }
@@ -27,6 +29,14 @@ const server = createServer(async (req, res) => {
     if (name.startsWith('fail')) { res.writeHead(500); return res.end('broken'); }
     res.setHeader('content-type', 'application/json'); return res.end('{"woken":true}');
   }
+  // GitHub: opening an issue, commenting on one. GET /issues lists both.
+  const gh = u.pathname.match(/^\/repos\/finereli\/mesh\/issues(?:\/(\d+)\/comments)?$/);
+  if (gh) {
+    let b = ''; for await (const c of req) b += c;
+    (gh[1] ? comments : issues).push({ auth: req.headers.authorization, on: gh[1], ...JSON.parse(b) });
+    res.writeHead(201, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ number: issues.length, html_url: `https://github.com/finereli/mesh/issues/${issues.length}` }));
+  }
+  if (u.pathname === '/issues') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ issues, comments })); }
   if (u.pathname === '/hooks') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(hooks)); }
   if (u.pathname === '/pushed') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(pushed)); }
   if (u.pathname === '/sent') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(sent)); }
