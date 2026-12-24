@@ -9,7 +9,7 @@
 import { OAuthProvider, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { randomId, sha256 } from './crypto.js';
 import { handleMcp } from './mcp.js';
-import { Mesh, MeshError, type Caller } from './mesh.js';
+import { Mesh, MeshError, hostOf, type Caller } from './mesh.js';
 import { handleApp } from './app.js';
 import { SignInError, loginService, signIn } from './signin.js';
 import type { PushEnv } from './notify.js';
@@ -48,7 +48,7 @@ const appHandler = {
     const url = new URL(request.url);
     if (env.ORIGIN) { const o = new URL(env.ORIGIN); url.protocol = o.protocol; url.host = o.host; }
     const path = url.pathname;
-    const mesh = new Mesh(env.DB);
+    const mesh = new Mesh(env.DB, hostOf(url.origin));
 
     if (path.startsWith('/app/api/')) return handleApp(request, env, url);
     if (path === '/') return html(pages.landing(url.origin));

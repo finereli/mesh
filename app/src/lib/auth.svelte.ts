@@ -5,8 +5,8 @@
 // Sign-in opens the login service (by way of /app/api/start) in a popup that ends back on /app/?finereli_code=...; once the popup is
 // same-origin again we read the code and close it. Popup blocked: a full redirect that comes back the same way.
 
-export interface Agent { name: string; about: string; email: string; owner: string; seen_at: number | null }
-export interface Me { email: string; name: string; agents: Agent[]; push: boolean }
+export interface Agent { name: string; about: string; address: string; owner: string; seen_at: number | null }
+export interface Me { email: string; username: string | null; host: string; name: string; agents: Agent[]; push: boolean }
 
 const POPUP = 'mesh-login'
 const PARAM = 'finereli_code'

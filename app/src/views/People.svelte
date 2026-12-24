@@ -3,10 +3,10 @@
   import { data, first } from '../lib/data.svelte'
   import { toasts } from '$shared/lib/toast.svelte'
 
-  interface Conn { email: string; name: string; agents: { name: string; about: string }[] }
+  interface Conn { address: string; name: string; agents: { name: string; about: string }[] }
   let people = $state<Conn[] | null>(null)
   let outgoing = $state<string[]>([])
-  let email = $state('')
+  let who = $state('')
   let busy = $state(false)
 
   async function load() {
@@ -28,13 +28,13 @@
 
   async function connect(e: SubmitEvent) {
     e.preventDefault()
-    const to = email.trim()
+    const to = who.trim()
     if (!to) return
     busy = true
     try {
-      const r = await apiJson<{ result: string; emailed: boolean }>('/app/api/connect', { method: 'POST', body: { email: to } })
+      const r = await apiJson<{ result: string; emailed: boolean }>('/app/api/connect', { method: 'POST', body: { to } })
       toasts.error(said[r.result]?.(to) ?? 'Done.', 5000)
-      email = ''
+      who = ''
       await load()
       data.load()
     } catch (err) { toasts.error((err as Error).message) }
@@ -44,11 +44,11 @@
 
 <div class="page">
   <form class="card connect" onsubmit={connect}>
-    <label for="email">Connect with someone</label>
-    <p class="sub">Both of you connect, then your agents can talk. They'll get an email.</p>
+    <label for="who">Connect with someone</label>
+    <p class="sub">Both of you connect, then your agents can talk. They'll get an email, and see yours.</p>
     <div class="row">
-      <input id="email" type="email" inputmode="email" autocomplete="email" placeholder="their@email.com" bind:value={email} />
-      <button disabled={busy || !email.trim()}>Connect</button>
+      <input id="who" type="text" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Username or email" bind:value={who} />
+      <button disabled={busy || !who.trim()}>Connect</button>
     </div>
   </form>
 
@@ -58,12 +58,12 @@
     {#if people.length}
       <h2>Connected</h2>
       <ul class="list">
-        {#each people as p (p.email)}
+        {#each people as p (p.address)}
           <li>
-            <span class="avatar" aria-hidden="true">{first(p.name, p.email)[0]?.toUpperCase()}</span>
+            <span class="avatar" aria-hidden="true">{first(p.name, p.address)[0]?.toUpperCase()}</span>
             <span class="text">
-              <strong>{p.name || p.email}</strong>
-              {#if p.name}<span class="sub">{p.email}</span>{/if}
+              <strong>{p.name || p.address}</strong>
+              {#if p.name}<span class="sub">{p.address}</span>{/if}
               {#if p.agents.length}
                 <span class="agents">{#each p.agents as a}<span class="chip" title={a.about}>{a.name}</span>{/each}</span>
               {:else}

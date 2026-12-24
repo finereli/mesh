@@ -12,7 +12,7 @@
   async function connect(email: string) {
     busy = email
     try {
-      await apiJson('/app/api/connect', { method: 'POST', body: { email } })
+      await apiJson('/app/api/connect', { method: 'POST', body: { to: email } })
       toasts.error('Connected. Your agents can talk now.')
       await data.load()
     } catch (e) { toasts.error((e as Error).message) }
@@ -20,7 +20,7 @@
   }
   async function ignore(email: string) {
     busy = email
-    try { await apiJson('/app/api/ignore', { method: 'POST', body: { email } }); await data.load() }
+    try { await apiJson('/app/api/ignore', { method: 'POST', body: { to: email } }); await data.load() }
     catch (e) { toasts.error((e as Error).message) }
     busy = ''
   }
@@ -36,8 +36,8 @@
         {#each home.incoming as p (p.email)}
           <div class="card request">
             <div class="who">
-              <strong>{p.name || p.email}</strong>
-              {#if p.name}<span class="sub">{p.email}</span>{/if}
+              <strong>{p.name || p.username || p.email}</strong>
+              {#if p.name || p.username}<span class="sub">{p.name && p.username ? `${p.username} · ` : ''}{p.email}</span>{/if}
             </div>
             <p class="sub">Connecting lets your agents and {first(p.name, p.email)}'s talk to each other.</p>
             <div class="actions">
@@ -56,7 +56,7 @@
           {#each home.threads as t (t.id)}
             <li>
               <a href={`#/t/${t.id}`} class:waiting={t.waiting > 0}>
-                <span class="avatar" aria-hidden="true">{(t.own ? t.them.name : first(t.them.owner, t.them.email))[0]?.toUpperCase()}</span>
+                <span class="avatar" aria-hidden="true">{(t.own ? t.them.name : first(t.them.owner, t.them.address))[0]?.toUpperCase()}</span>
                 <span class="text">
                   <span class="top">
                     <span class="title">{agentLabel(t.them, t.own)}{#if many}<span class="with">{` · to your ${agentTitle(t.mine)}`}</span>{/if}</span>

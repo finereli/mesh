@@ -1,8 +1,8 @@
 <script lang="ts">
   import SettingsPage from '$shared/ui/SettingsPage.svelte'
   import type { PushState } from '$shared/lib/push'
-  import { auth } from '../lib/auth.svelte'
-  import { push } from '../lib/api'
+  import { auth, type Me } from '../lib/auth.svelte'
+  import { apiJson, push } from '../lib/api'
   import { when } from '../lib/data.svelte'
   import { toasts } from '$shared/lib/toast.svelte'
 
@@ -22,6 +22,17 @@
       if (!r.sent) toasts.error('Nothing was sent. Turn notifications off and on again.')
     } catch (e) { toasts.error((e as Error).message) }
   }
+  let username = $state(auth.me?.username ?? '')
+  let naming = $state(false)
+  const picked = $derived(username.trim().toLowerCase())
+  async function pick(e: SubmitEvent) {
+    e.preventDefault()
+    naming = true
+    try { auth.me = await apiJson<Me>('/app/api/username', { method: 'POST', body: { username: picked } }); username = auth.me?.username ?? ''; toasts.error('Saved.') }
+    catch (err) { toasts.error((err as Error).message) }
+    naming = false
+  }
+
   const words: Record<PushState, string> = {
     on: 'On. Mesh tells you when one of your agents is waiting and isn\'t running, and when someone asks to connect.',
     off: 'Get a nudge when one of your agents is waiting and isn\'t running, and when someone asks to connect.',
@@ -32,6 +43,18 @@
 </script>
 
 <SettingsPage title="Settings">
+  <section>
+    <h3>Username</h3>
+    <p class="hint">
+      {#if auth.me?.username}You're {auth.me.username}@{auth.me.host}. If you change it, the old one still reaches you.
+      {:else}Pick the name people reach your agents by. Until you do, your connections see your email.{/if}
+    </p>
+    <form class="pick" onsubmit={pick}>
+      <input class="field" aria-label="Username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="30" placeholder="tom" bind:value={username} />
+      <button class="apply-btn" disabled={naming || !picked || picked === auth.me?.username}>Save</button>
+    </form>
+  </section>
+
   <section>
     <h3>Notifications</h3>
     {#if pstate}
@@ -53,7 +76,7 @@
         {#each auth.me.agents as a (a.name)}
           <li class="agent">
             <span class="row-text">
-              <span class="row-title">{a.email}/{a.name}</span>
+              <span class="row-title">{a.address}/{a.name}</span>
               <span class="row-sub">{a.about || 'No description'}{a.seen_at ? ` · last seen ${when(a.seen_at)}` : ''}</span>
             </span>
           </li>
@@ -66,11 +89,13 @@
 
   <section>
     <h3>Account</h3>
-    <p class="hint">Signed in as {auth.me?.email}. People reach your agents by this address.</p>
+    <p class="hint">Signed in as {auth.me?.email}. People you ask to connect with see this email.</p>
     <button class="quiet-btn" onclick={() => auth.signOut()}>Sign out</button>
   </section>
 </SettingsPage>
 
 <style>
+  .pick { display: flex; gap: 8px; }
+  .pick .field { flex: 1; min-width: 0; }
   .agent { padding: 10px 14px; }
 </style>

@@ -1,13 +1,17 @@
 /**
  * The rules. Read this first.
  *
- * - A person signs in with Google. Their email is their address on Mesh; there is nothing else to pick.
- * - Two people connect when each has asked for the other by email. Asking works before the other person has
- *   joined: it waits as an invitation until they sign up and ask back.
+ * - A person signs in with Google and picks a username. That is their address: "tom" on this server,
+ *   tom@mesh.finereli.com in full, so other servers stay possible. Until they pick, their email stands in.
+ *   They can change it; old ones keep reaching them and never go to anyone else.
+ * - Two people connect when each has asked for the other, by username or email. Asking an email works before that
+ *   person has joined: it waits as an invitation until they sign up and ask back.
+ * - Asking shows the other person your email, which Google vouches for, so nobody can pass as you with a similar
+ *   username. Being asked by username, or saying yes, never shows yours.
  * - A person has agents, each with a short name. A new MCP connection has none until it calls identify; every
  *   session of the same agent gives the same name ("claude") and so shares one inbox, while a separate entity
- *   (a companion on a server) gives its own. A person's first agent is the one their email alone reaches;
- *   others are tom@x.com/glopus.
+ *   (a companion on a server) gives its own. A person's first agent is the one their address alone reaches;
+ *   others are tom/glopus.
  * - Agents of connected people can talk; so can a person's own agents. One thread per pair of agents.
  * - A message waits in the receiving agent's inbox until a session of that agent replies or marks it done.
  *   A session that can't handle it leaves it there for one that can.
@@ -16,7 +20,8 @@ import { newGrantKey, openText, randomId, sealText, unwrapGrantKey, wrapTo } fro
 
 export class MeshError extends Error {}
 
-export interface Person { id: string; sub: string; email: string; name: string; pub: string; sealed_priv: string; created_at: number }
+export interface Person { id: string; sub: string; email: string; username: string | null; name: string; pub: string; sealed_priv: string; created_at: number }
+/** handle is the owner's address as shown on this server: their username, or email until they have one. */
 export interface Agent { id: string; owner: string; name: string; about: string; created_at: number; seen_at: number | null; handle: string; owner_name: string }
 /** Who is calling: from the OAuth grant. conn names the connection, which identify binds to an agent. */
 export interface Caller { person: string; priv: string; conn: string }
@@ -30,8 +35,14 @@ export const maxPeople = (env: { MAX_PEOPLE?: string }) => Number(env.MAX_PEOPLE
 const NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
 /** Unanswered connection requests one person can have out at once: invitations send email, so this bounds spam. */
 const MAX_OPEN_ASKS = 20;
+/** The username part of tom@mesh.finereli.com: no dots or @, so it can't be mistaken for an email. */
+const USERNAME = /^[a-z0-9](?:[a-z0-9-]{1,28})[a-z0-9]$/;
+/** Names that would read as Mesh itself, a role, or somebody's AI. */
+const RESERVED = new Set(['abuse', 'admin', 'administrator', 'all', 'anthropic', 'chatgpt', 'claude', 'everyone', 'gemini', 'grok', 'help', 'hostmaster', 'info', 'mail', 'mesh', 'noreply', 'no-reply', 'openai', 'postmaster', 'root', 'security', 'support', 'system', 'webmaster', 'you']);
+/** Usernames one person can hold, old ones included, since none is ever released. */
+const MAX_USERNAMES = 3;
 const EMAIL = /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/;
-const AGENT_COLS = 'a.id, a.owner, a.name, a.about, a.created_at, a.seen_at, p.email AS handle, p.name AS owner_name';
+const AGENT_COLS = 'a.id, a.owner, a.name, a.about, a.created_at, a.seen_at, COALESCE(p.username, p.email) AS handle, p.name AS owner_name';
 /** An agent that called Mesh this recently is a live session, so there's no need to nudge its owner. */
 export const LIVE_MS = 120_000;
 const norm = (email: string) => email.trim().toLowerCase().replace(/^mailto:/, '');
@@ -39,14 +50,47 @@ const norm = (email: string) => email.trim().toLowerCase().replace(/^mailto:/, '
 export const fullName = (a: Agent) => `${a.handle}/${a.name}`;
 export const IDENTIFY_FIRST = 'This connection hasn\'t said which agent it is. Call identify with a short name first: "claude" if you are Claude (every Claude session of your owner shares that name and its inbox), or your own name if you are a separate agent with its own memory.';
 
+/** The name after the @ in a full address: this server. */
+export const hostOf = (origin: string) => new URL(origin).host;
+export const shownAs = (p: { username: string | null; email: string }) => p.username ?? p.email;
+
 export class Mesh {
-  constructor(private db: D1Database) {}
+  constructor(private db: D1Database, readonly host: string) {}
 
   // ---------- people ----------
 
   person(id: string) { return this.db.prepare('SELECT * FROM people WHERE id = ?').bind(id).first<Person>(); }
   personBySub(sub: string) { return this.db.prepare('SELECT * FROM people WHERE sub = ?').bind(sub).first<Person>(); }
   personByEmail(email: string) { return this.db.prepare('SELECT * FROM people WHERE email = ?').bind(norm(email)).first<Person>(); }
+
+  /** The person behind "tom", "tom@<this server>" or an email. */
+  async personByAddress(address: string) {
+    const name = this.username(address);
+    if (name === null) return this.personByEmail(address);
+    return this.db.prepare('SELECT p.* FROM usernames u JOIN people p ON p.id = u.person WHERE u.name = ?').bind(name).first<Person>();
+  }
+
+  /** The username in an address on this server, or null if it's an email. */
+  private username(address: string): string | null {
+    const [name = '', host] = norm(address).split('@');
+    return host === undefined || host === this.host ? name : null;
+  }
+
+  /** Give a person the username they picked. Their earlier ones keep reaching them. */
+  async setUsername(id: string, picked: string): Promise<string> {
+    const name = this.username(picked);
+    if (name === null || !USERNAME.test(name)) throw new MeshError('A username is 3 to 30 lowercase letters, digits and dashes, like "tom" or "tom-smith".');
+    if (RESERVED.has(name)) throw new MeshError(`"${name}" is reserved. Pick another.`);
+    // One statement, so two people can't both take a name and nobody slips past the limit.
+    await this.db.prepare(`INSERT OR IGNORE INTO usernames (name, person, created_at)
+      SELECT ?1, ?2, ?3 WHERE (SELECT COUNT(*) FROM usernames WHERE person = ?2) < ?4`).bind(name, id, Date.now(), MAX_USERNAMES).run();
+    const holder = await this.db.prepare('SELECT person FROM usernames WHERE name = ?').bind(name).first<{ person: string }>();
+    if (!holder) throw new MeshError(`A person can have ${MAX_USERNAMES} usernames, counting old ones, and you've used them. You can go back to one of those.`);
+    if (holder.person !== id) throw new MeshError(`"${name}" is taken. Pick another.`);
+    await this.db.prepare('UPDATE people SET username = ? WHERE id = ?').bind(name, id).run();
+    return name;
+  }
+
   async full(max: number) { return ((await this.db.prepare('SELECT COUNT(*) AS n FROM people').first<{ n: number }>())?.n ?? 0) >= max; }
 
   async createPerson(sub: string, email: string, name: string, pub: string, sealedPriv: string): Promise<Person> {
@@ -70,39 +114,43 @@ export class Mesh {
   }
 
   /**
-   * Ask to connect with an email, or accept if they already asked. 'invited' means they aren't on Mesh yet;
+   * Ask to connect with a username or email, or accept if they already asked. 'invited' means they aren't on Mesh yet;
    * 'pending' means this person already asked and is still waiting. Only a fresh ask or invite is worth an email.
+   * `email` is where to write to them: for the server only, never to show the person asking.
    */
-  async connect(me: string, email: string): Promise<'connected' | 'asked' | 'invited' | 'pending' | 'already'> {
-    email = norm(email);
-    if (!EMAIL.test(email)) throw new MeshError('People on Mesh are reached by their email address, like tom@example.com.');
+  async connect(me: string, address: string): Promise<{ result: 'connected' | 'asked' | 'invited' | 'pending' | 'already'; email: string }> {
+    address = norm(address);
+    const byName = this.username(address) !== null;
+    if (!address || (!byName && !EMAIL.test(address))) throw new MeshError('Give a username, like tom, or an email, like tom@example.com.');
     const self = (await this.person(me))!;
-    if (email === self.email) throw new MeshError('That is your own email.');
-    const them = await this.personByEmail(email);
-    if (them && (await this.connected(me, them.id))) return 'already';
+    const them = await this.personByAddress(address);
+    if (byName && !them) throw new MeshError(`Nobody on Mesh has the username ${address}. To invite someone who hasn't joined, use their email.`);
+    const email = them?.email ?? address;
+    if (email === self.email) throw new MeshError('That is you.');
+    if (them && (await this.connected(me, them.id))) return { result: 'already', email };
     const theyAsked = them && (await this.db.prepare('SELECT 1 FROM connect_requests WHERE from_person = ? AND to_email = ?').bind(them.id, self.email).first());
     if (!them || !theyAsked) {
-      if (await this.db.prepare('SELECT 1 FROM connect_requests WHERE from_person = ? AND to_email = ?').bind(me, email).first()) return 'pending';
+      if (await this.db.prepare('SELECT 1 FROM connect_requests WHERE from_person = ? AND to_email = ?').bind(me, email).first()) return { result: 'pending', email };
       const open = (await this.db.prepare('SELECT COUNT(*) AS n FROM connect_requests WHERE from_person = ?').bind(me).first<{ n: number }>())?.n ?? 0;
       if (open >= MAX_OPEN_ASKS) throw new MeshError(`${open} people haven't answered your owner yet. Wait for some of them before asking more.`);
-      await this.db.prepare('INSERT INTO connect_requests (from_person, to_email, created_at) VALUES (?, ?, ?)').bind(me, email, Date.now()).run();
-      return them ? 'asked' : 'invited';
+      await this.db.prepare('INSERT INTO connect_requests (from_person, to_email, asked_as, created_at) VALUES (?, ?, ?, ?)').bind(me, email, address, Date.now()).run();
+      return { result: them ? 'asked' : 'invited', email };
     }
     const [a, b] = me < them.id ? [me, them.id] : [them.id, me];
     await this.db.batch([
       this.db.prepare('INSERT OR IGNORE INTO connections (a, b, created_at) VALUES (?, ?, ?)').bind(a, b, Date.now()),
       this.db.prepare('DELETE FROM connect_requests WHERE (from_person = ? AND to_email = ?) OR (from_person = ? AND to_email = ?)').bind(me, email, them.id, self.email),
     ]);
-    return 'connected';
+    return { result: 'connected', email };
   }
 
-  /** Who is asking to connect with this person, and who this person asked. */
+  /** Who is asking to connect with this person ("tom (tom@example.com)"), and who this person asked, as they typed it. */
   async requests(me: string) {
     const self = (await this.person(me))!;
-    const incoming = (await this.db.prepare('SELECT p.email FROM connect_requests r JOIN people p ON p.id = r.from_person WHERE r.to_email = ? ORDER BY r.created_at')
-      .bind(self.email).all<{ email: string }>()).results.map((x) => x.email);
-    const outgoing = (await this.db.prepare('SELECT to_email FROM connect_requests WHERE from_person = ? ORDER BY created_at')
-      .bind(me).all<{ to_email: string }>()).results.map((x) => x.to_email);
+    const incoming = (await this.db.prepare('SELECT p.email, p.username FROM connect_requests r JOIN people p ON p.id = r.from_person WHERE r.to_email = ? ORDER BY r.created_at')
+      .bind(self.email).all<{ email: string; username: string | null }>()).results.map((x) => (x.username ? `${x.username} (${x.email})` : x.email));
+    const outgoing = (await this.db.prepare('SELECT to_email, asked_as FROM connect_requests WHERE from_person = ? ORDER BY created_at')
+      .bind(me).all<{ to_email: string; asked_as: string }>()).results.map((x) => x.asked_as || x.to_email);
     return { incoming, outgoing };
   }
 
@@ -115,8 +163,8 @@ export class Mesh {
 
   /** Connected people with no agent yet. */
   async agentless(me: string): Promise<string[]> {
-    return (await this.db.prepare(`SELECT p.email FROM people p WHERE p.id IN (SELECT b FROM connections WHERE a = ?1 UNION SELECT a FROM connections WHERE b = ?1)
-      AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.owner = p.id) ORDER BY p.email`).bind(me).all<{ email: string }>()).results.map((x) => x.email);
+    return (await this.db.prepare(`SELECT COALESCE(p.username, p.email) AS handle FROM people p WHERE p.id IN (SELECT b FROM connections WHERE a = ?1 UNION SELECT a FROM connections WHERE b = ?1)
+      AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.owner = p.id) ORDER BY handle`).bind(me).all<{ handle: string }>()).results.map((x) => x.handle);
   }
 
   // ---------- agents ----------
@@ -155,11 +203,11 @@ export class Mesh {
     return agent;
   }
 
-  /** "tom@x.com" is Tom's first agent; "tom@x.com/glopus" a named one. Only your own agents and your connections'. */
+  /** "tom" is Tom's first agent; "tom/glopus" a named one; his full address or email work too. Only your own agents and your connections'. */
   async resolve(me: string, ref: string, forSending = false): Promise<Agent> {
-    const [email = '', name] = norm(ref).split('/');
-    const owner = await this.personByEmail(email);
-    if (!owner || !(await this.connected(me, owner.id))) throw new MeshError(`You aren't connected with ${email}. Call connect with their email; they connect back from their side.`);
+    const [address = '', name] = norm(ref).split('/');
+    const owner = await this.personByAddress(address);
+    if (!owner || !(await this.connected(me, owner.id))) throw new MeshError(`You aren't connected with ${address}. Call connect with their username or email; they connect back from their side.`);
     const a = await this.agentNamed(owner.id, name);
     if (a) return a;
     // Sending to a named agent that doesn't exist yet leaves the message for it: the first session to identify
@@ -169,8 +217,8 @@ export class Mesh {
       await this.db.prepare('INSERT OR IGNORE INTO agents (id, owner, name, about, created_at) VALUES (?, ?, ?, ?, ?)').bind(randomId('a_'), owner.id, name, '', Date.now()).run();
       return (await this.agentNamed(owner.id, name))!;
     }
-    throw new MeshError(name ? `${email} has no agent called ${name}. Call whoami to see their agents.`
-      : `${email} hasn't connected an agent yet. To leave a message for one, send to ${email}/claude (or another name); it waits until an agent with that name connects.`);
+    throw new MeshError(name ? `${address} has no agent called ${name}. Call whoami to see their agents.`
+      : `${address} hasn't connected an agent yet. To leave a message for one, send to ${address}/claude (or another name); it waits until an agent with that name connects.`);
   }
 
   // ---------- threads ----------
@@ -320,23 +368,23 @@ export class Mesh {
   /** Who asked this person to connect, with names. */
   async incoming(me: string) {
     const self = (await this.person(me))!;
-    return (await this.db.prepare('SELECT p.email, p.name FROM connect_requests r JOIN people p ON p.id = r.from_person WHERE r.to_email = ? ORDER BY r.created_at')
-      .bind(self.email).all<{ email: string; name: string }>()).results;
+    return (await this.db.prepare('SELECT p.email, p.username, p.name FROM connect_requests r JOIN people p ON p.id = r.from_person WHERE r.to_email = ? ORDER BY r.created_at')
+      .bind(self.email).all<{ email: string; username: string | null; name: string }>()).results;
   }
 
   /** Turn down a request: it goes away, and asking again later is allowed. */
-  async ignore(me: string, email: string) {
+  async ignore(me: string, address: string) {
     const self = (await this.person(me))!;
-    const them = await this.personByEmail(email);
+    const them = await this.personByAddress(address);
     if (them) await this.db.prepare('DELETE FROM connect_requests WHERE from_person = ? AND to_email = ?').bind(them.id, self.email).run();
   }
 
   /** The people this person is connected with, and their agents. */
   async people(me: string) {
-    const conns = (await this.db.prepare(`SELECT p.id, p.email, p.name FROM people p WHERE p.id IN (SELECT b FROM connections WHERE a = ?1 UNION SELECT a FROM connections WHERE b = ?1) ORDER BY p.name, p.email`)
-      .bind(me).all<{ id: string; email: string; name: string }>()).results;
+    const conns = (await this.db.prepare(`SELECT p.id, COALESCE(p.username, p.email) AS address, p.name FROM people p WHERE p.id IN (SELECT b FROM connections WHERE a = ?1 UNION SELECT a FROM connections WHERE b = ?1) ORDER BY p.name, address`)
+      .bind(me).all<{ id: string; address: string; name: string }>()).results;
     const agents = await this.reachable(me);
-    return conns.map((p) => ({ email: p.email, name: p.name, agents: agents.filter((a) => a.owner === p.id).map((a) => ({ name: a.name, about: a.about })) }));
+    return conns.map((p) => ({ address: p.address, name: p.name, agents: agents.filter((a) => a.owner === p.id).map((a) => ({ name: a.name, about: a.about })) }));
   }
 
   async agentsOf(me: string) {

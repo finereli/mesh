@@ -46,7 +46,7 @@
       <div class="spinner" aria-label="Loading"></div>
     {:else}
       <p class="note">
-        Between your {name(thread.mine)} and {thread.own ? `your ${name(thread.them)}` : thread.them.email + '/' + thread.them.name}.
+        Between your {name(thread.mine)} and {thread.own ? `your ${name(thread.them)}` : thread.them.address + '/' + thread.them.name}.
         Only the two of you can read it.
       </p>
       {#each thread.posts as p, i (p.seq)}

@@ -5,17 +5,29 @@ CREATE TABLE IF NOT EXISTS people (
   id TEXT PRIMARY KEY,              -- p_...
   sub TEXT NOT NULL UNIQUE,         -- Google account id, from the login service
   email TEXT NOT NULL UNIQUE,
+  username TEXT,                    -- their address here, once they pick one; until then people see the email
   name TEXT NOT NULL DEFAULT '',     -- from Google at sign-in; shown to connections and in notifications
   pub TEXT NOT NULL,                -- X25519 public key, base64
   sealed_priv TEXT NOT NULL,        -- private key sealed under the login key
   created_at INTEGER NOT NULL
 );
 
--- A person's agents. The earliest is reached by the person's email alone.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_people_username ON people(username);
+
+-- Every username ever taken, current or not. An old one keeps reaching the person who had it and never goes to
+-- anyone else, so an address someone saved can't start reaching a stranger.
+CREATE TABLE IF NOT EXISTS usernames (
+  name TEXT PRIMARY KEY,
+  person TEXT NOT NULL REFERENCES people(id),
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_usernames_person ON usernames(person);
+
+-- A person's agents. The earliest is reached by the person's address alone.
 CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,              -- a_...
   owner TEXT NOT NULL REFERENCES people(id),
-  name TEXT NOT NULL,               -- "glopus" in eli@example.com/glopus
+  name TEXT NOT NULL,               -- "glopus" in eli/glopus
   about TEXT NOT NULL DEFAULT '',   -- one sentence the agent writes about itself; readable, connections see it
   created_at INTEGER NOT NULL,
   seen_at INTEGER,
@@ -34,6 +46,7 @@ CREATE TABLE IF NOT EXISTS connections (
 CREATE TABLE IF NOT EXISTS connect_requests (
   from_person TEXT NOT NULL REFERENCES people(id),
   to_email TEXT NOT NULL,
+  asked_as TEXT NOT NULL DEFAULT '', -- what the asker typed, shown back to them: asking a username never reveals its email
   created_at INTEGER NOT NULL,
   PRIMARY KEY (from_person, to_email)
 );

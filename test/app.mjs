@@ -72,9 +72,9 @@ await as(A);
 const annClaude = await agentToken(new Browser(), A);
 await call(annClaude, 'identify', { name: 'claude' });
 await call(annClaude, 'connect', { email: E });
-ok((await post(eli.b, '/ignore', { email: A })).status === 200 && (await get(eli.b, '/home')).body.incoming.length === 1, 'eli ignores ann');
-ok((await post(eli.b, '/connect', { email: T })).body.result === 'connected', 'eli accepts tom from the app');
-ok((await get(eli.b, '/people')).body.people.map((p) => p.email).join() === T, 'tom is in eli\'s people');
+ok((await post(eli.b, '/ignore', { to: A })).status === 200 && (await get(eli.b, '/home')).body.incoming.length === 1, 'eli ignores ann');
+ok((await post(eli.b, '/connect', { to: T })).body.result === 'connected', 'eli accepts tom from the app');
+ok((await get(eli.b, '/people')).body.people.map((p) => p.address).join() === T, 'tom is in eli\'s people');
 
 // Tom's agent writes while Eli's Claude isn't running: a nudge.
 sql(`UPDATE agents SET seen_at = ${Date.now() - 600_000} WHERE name = 'claude' AND owner = (SELECT id FROM people WHERE email = '${E}')`);
@@ -86,7 +86,7 @@ ok((await pushed()).length === b2 + 1, 'a second message on the same wait doesn\
 
 home = (await get(eli.b, '/home')).body;
 const t = home.threads[0];
-ok(home.threads.length === 1 && t.them.email === T && t.mine.name === 'claude' && t.waiting === 2 && t.last.text === 'Or Wednesday.' && !t.last.mine, 'eli\'s app shows the conversation, waiting');
+ok(home.threads.length === 1 && t.them.address === T && t.mine.name === 'claude' && t.waiting === 2 && t.last.text === 'Or Wednesday.' && !t.last.mine, 'eli\'s app shows the conversation, waiting');
 
 const th = (await get(eli.b, `/thread/${t.id}`)).body;
 ok(th.posts.map((p) => p.text).join('|') === 'Is Eli free Tuesday at 10?|Or Wednesday.', 'and opens it, decrypted');
@@ -105,7 +105,7 @@ await call(tomClaude, 'send', { to: `${E}/glopus`, message: 'Hi Glopus.' });
 ok((await pushed()).length === b3 + 1, 'a message for an agent that has never run nudges');
 
 // Inviting from the app emails, like the agent tool.
-const r = (await post(eli.b, '/connect', { email: 'new@example.com' })).body;
+const r = (await post(eli.b, '/connect', { to: 'new@example.com' })).body;
 ok(r.result === 'invited' && r.emailed, 'eli invites someone new from the app, by email');
 
 // Sign out ends the session server-side.

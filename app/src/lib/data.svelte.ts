@@ -3,7 +3,7 @@
 import { apiJson } from './api'
 import { auth, type Agent } from './auth.svelte'
 
-export interface Person { email: string; name: string }
+export interface Person { email: string; username: string | null; name: string }
 export interface ThreadRow {
   id: string; mine: Agent; them: Agent; own: boolean; waiting: number
   last: { text: string; at: number; mine: boolean } | null
@@ -41,11 +41,11 @@ class Data {
 
 export const data = new Data()
 
-/** "Tom" from "Tom Smith", or "tom" from tom@example.com. */
-export const first = (name: string, email: string) => name.trim().split(/\s+/)[0] || email.split('@')[0] || email
+/** "Tom" from "Tom Smith", or "tom" from his username or tom@example.com. */
+export const first = (name: string, address: string) => name.trim().split(/\s+/)[0] || address.split('@')[0] || address
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 /** "Tom's Claude", or "Your Glopus" for one of your own. */
-export const agentLabel = (a: Agent, mine: boolean) => (mine ? `Your ${cap(a.name)}` : `${first(a.owner, a.email)}'s ${cap(a.name)}`)
+export const agentLabel = (a: Agent, mine: boolean) => (mine ? `Your ${cap(a.name)}` : `${first(a.owner, a.address)}'s ${cap(a.name)}`)
 export const agentTitle = (a: Agent) => cap(a.name)
 
 export function when(ms: number): string {

@@ -9,14 +9,15 @@
  *   GET  /app/api/home                connection requests and conversations
  *   GET  /app/api/thread/<id>         one conversation
  *   POST /app/api/thread/<id>/done    mark it handled for your agent, without a reply
- *   POST /app/api/connect {email}     ask to connect (or accept), same as an agent's connect
- *   POST /app/api/ignore {email}      turn a request down
+ *   POST /app/api/connect {to}        ask to connect (or accept) by username or email, same as an agent's connect
+ *   POST /app/api/username {username} pick or change yours
+ *   POST /app/api/ignore {to}         turn a request down
  *   GET  /app/api/people              who you're connected with, and their agents
  *   /app/api/push/*                   pwa-kit push routes
  */
 import { pushRoutes } from '../shared/functions/push-routes';
 import type { Env } from './index.js';
-import { Mesh, MeshError, type Agent, type Keyholder, type ThreadView } from './mesh.js';
+import { Mesh, MeshError, hostOf, type Agent, type Keyholder, type ThreadView } from './mesh.js';
 import { connectWith } from './notify.js';
 import { endSession, getSession, newSession, sessionCookie } from './session.js';
 import { SignInError, loginService, signIn } from './signin.js';
@@ -25,7 +26,7 @@ const json = (data: unknown, status = 200, headers: Record<string, string> = {})
   Response.json(data, { status, headers: { 'cache-control': 'no-store', ...headers } });
 const fail = (error: string, status = 400) => json({ error }, status);
 
-const agentOut = (a: Agent) => ({ name: a.name, about: a.about, email: a.handle, owner: a.owner_name, seen_at: a.seen_at });
+const agentOut = (a: Agent) => ({ name: a.name, about: a.about, address: a.handle, owner: a.owner_name, seen_at: a.seen_at });
 const threadOut = (k: Keyholder, t: ThreadView) => ({
   id: t.id,
   mine: agentOut(t.mine),
@@ -41,7 +42,7 @@ export async function handleApp(request: Request, env: Env, url: URL): Promise<R
   // Every POST is JSON. A form on another site can't send that without a preflight, which this server never grants.
   if (post && !request.headers.get('content-type')?.startsWith('application/json')) return fail('JSON only', 415);
   const body = async <T>() => (await request.json().catch(() => ({}))) as T;
-  const mesh = new Mesh(env.DB);
+  const mesh = new Mesh(env.DB, hostOf(url.origin));
 
   try {
     if (path === '/start') {
@@ -89,12 +90,17 @@ export async function handleApp(request: Request, env: Env, url: URL): Promise<R
     }
 
     if (path === '/connect' && post) {
-      const { email } = await body<{ email?: string }>();
-      return json(await connectWith(env, mesh, s.person, email ?? '', url.origin));
+      const { to } = await body<{ to?: string }>();
+      return json(await connectWith(env, mesh, s.person, to ?? '', url.origin));
+    }
+    if (path === '/username' && post) {
+      const { username } = await body<{ username?: string }>();
+      await mesh.setUsername(s.person, username ?? '');
+      return json(await me(mesh, s.person, env));
     }
     if (path === '/ignore' && post) {
-      const { email } = await body<{ email?: string }>();
-      await mesh.ignore(s.person, email ?? '');
+      const { to } = await body<{ to?: string }>();
+      await mesh.ignore(s.person, to ?? '');
       return json({ ok: true });
     }
     if (path === '/people') return json({ people: await mesh.people(s.person), outgoing: (await mesh.requests(s.person)).outgoing });
@@ -109,5 +115,5 @@ export async function handleApp(request: Request, env: Env, url: URL): Promise<R
 
 async function me(mesh: Mesh, person: string, env: Env) {
   const p = (await mesh.person(person))!;
-  return { email: p.email, name: p.name, agents: (await mesh.agentsOf(person)).map(agentOut), push: Boolean(env.VAPID_PUBLIC_KEY) };
+  return { email: p.email, username: p.username, host: mesh.host, name: p.name, agents: (await mesh.agentsOf(person)).map(agentOut), push: Boolean(env.VAPID_PUBLIC_KEY) };
 }

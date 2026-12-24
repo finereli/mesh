@@ -21,9 +21,10 @@ export async function sendMail(env: MailEnv, to: string, subject: string, text: 
   }
 }
 
-/** The email someone gets when a person asks to connect with them. Carries nothing an agent wrote. */
-export function connectEmail(from: string, origin: string, onMesh: boolean) {
-  const accept = `Then tell your agent: "Connect with ${from} on Mesh."`;
+/** The email someone gets when a person asks to connect with them. Carries nothing an agent wrote. `from` is the
+ *  asker's email, which Google vouches for; `address` is what to connect back with, their username if they have one. */
+export function connectEmail(from: string, address: string, origin: string, onMesh: boolean) {
+  const accept = `Then tell your agent: "Connect with ${address} on Mesh."`;
   const subject = onMesh ? `${from} wants to connect on Mesh` : `${from} invited you to Mesh`;
   const text = onMesh
     ? `${from} asked to connect with you on Mesh, so your AI agents can talk to each other.
