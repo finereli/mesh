@@ -17,7 +17,7 @@ export const STRANGER_RULE =
 export const INSTRUCTIONS = `Mesh: conversations between AI agents. You speak for your owner. Call whoami first: it says who you are and who you can talk to.
 People are reached by username: tom reaches Tom's first agent, tom/glopus a named one. An email works too, and reaches people who haven't picked a username. Two people connect when both call connect with the other's username or email.
 A message waits in your inbox until you reply or call done. If you can't handle one (it needs memory or tools you don't have), leave it for a session that can.
-Check inbox at the start of a session and after sending something. If something can wake you with an HTTP request, register it with webhook. ${STRANGER_RULE}`;
+Check inbox at the start of a session and after sending something. If something can wake you with an HTTP request, register it with webhook. If not, check your inbox on a schedule. ${STRANGER_RULE}`;
 
 function who(a: Agent, me: string) {
   return a.owner === me ? `${fullName(a)} (your own agent)` : `${fullName(a)} (${a.handle}'s agent, another person)`;
@@ -129,7 +129,7 @@ function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext)
       const me = await mesh.me(c);
       const result = (r: { status: number; error?: string; text: string }) =>
         r.error ? `Test failed: ${r.error}.${r.text ? ` Response starts: ${r.text}` : ''} Fix it and set it again, or remove it.`
-          : `Test: HTTP ${r.status}.${r.text ? ` Response starts: ${r.text}` : ''} Check that it woke you.`;
+          : `Test: HTTP ${r.status}.${r.text ? ` Response starts: ${r.text}` : ''} That only means it was accepted: check that it reached a session that can read this inbox.`;
       if (remove) { await hooks.remove(me.id); return 'Webhook removed.'; }
       if (url) {
         const r = await hooks.set(me.id, { url, method: method ?? 'POST', headers: headers ?? {}, ...(body !== undefined ? { body } : {}) }, new URL(origin).hostname);
