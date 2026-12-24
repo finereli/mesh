@@ -1,4 +1,4 @@
-// pwa-kit: feedback/functions/feedback.ts v1
+// pwa-kit: feedback/functions/feedback.ts v2
 // The user's agent reports a bug or asks for a feature; it becomes a GitHub issue, and a comment
 // on a standing pull request wakes the agent session that looks after the repository.
 // Which account sent it never goes in the issue: feedback_reports keeps it.
@@ -7,7 +7,8 @@
 //   if (env.GITHUB_TOKEN) tools.push({ ...feedbackTool(feedback), run: (a, ctx) => ... })
 //   const r = await sendFeedback({ ...feedback, db, token: env.GITHUB_TOKEN, pr, host, account, report })
 //
-// The token: fine-grained, this one repository, Issues read and write, nothing else (that covers the comment too). Without it don't offer the tool.
+// The token: fine-grained, this one repository, Issues and Pull requests read and write (the second for
+// the comment), nothing else. Without it don't offer the tool.
 
 export interface FeedbackConfig {
   /** What agents and people call the app. */
@@ -101,6 +102,9 @@ export async function sendFeedback(o: FeedbackConfig & {
   }
   await o.db.prepare('INSERT INTO feedback_reports (issue, account, created_at) VALUES (?, ?, ?)').bind(issue.number, o.account, Date.now()).run()
   // Fixed words and a number: the session reads the report from the issue, where it's plainly someone else's text.
-  if (o.pr) await github(`/${o.pr}/comments`, { body: `New report: #${issue.number}` }).catch(() => {})
+  if (o.pr) {
+    const status = await github(`/${o.pr}/comments`, { body: `New report: #${issue.number}` }).then((r) => r.status, () => 0)
+    if (status !== 201) console.error(JSON.stringify({ feedback: 'comment failed', issue: issue.number, status }))
+  }
   return { ok: true, text: o.public ? `Filed as issue #${issue.number}: ${issue.html_url}` : `Sent, as report #${issue.number}.` }
 }
