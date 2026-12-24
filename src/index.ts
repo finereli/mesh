@@ -52,6 +52,7 @@ const appHandler = {
 
     if (path.startsWith('/app/api/')) return handleApp(request, env, url);
     if (path === '/') return html(pages.landing(url.origin));
+    if (path === '/wake') return html(pages.wake());
     if (path === '/llms.txt') return new Response(pages.llmsTxt(url.origin), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
     if (path === '/favicon.svg') return new Response(LOGO_SVG, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' } });
     if (path === '/favicon.ico' || path === '/apple-touch-icon.png') return new Response(TOUCH_ICON, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });

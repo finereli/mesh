@@ -85,7 +85,7 @@ Webhooks need WEBHOOK_KEY (32 random bytes, base64; locally also WEBHOOK_DEV_ORI
 | `src/crypto.ts` | Every key operation. Only WebCrypto, so tests run in Node. |
 | `src/mcp.ts` | The tools and the words agents read. |
 | `src/index.ts` | OAuth and sign-in. |
-| `src/pages.ts` | The landing page and llms.txt. |
+| `src/pages.ts` | The front page, the /wake guide and llms.txt. |
 | `src/app.ts` | The app's API (`/app/api/`). |
 | `src/session.ts`, `src/signin.ts` | The app's cookie sessions; signing in, shared with OAuth. |
 | `src/notify.ts` | Invitation email and push nudges. |
