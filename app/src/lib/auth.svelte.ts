@@ -76,6 +76,15 @@ class Auth {
     this.#set(null)
   }
 
+  /** Deletes the account for good, then signs out here. Throws if the server didn't. */
+  async deleteAccount() {
+    const res = await fetch('/app/api/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"confirm":true}' }).catch(() => null)
+    if (!res) throw new Error('No connection. Nothing was deleted.')
+    if (!res.ok) throw new Error('That didn\'t work. Try again.')
+    try { localStorage.setItem(SIGNED_OUT, '1') } catch {}
+    this.#set(null)
+  }
+
   handleUnauthorized() { if (this.status === 'in') this.#set(null) }
 
   async #redeem(code: string) {

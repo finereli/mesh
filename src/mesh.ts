@@ -12,6 +12,9 @@
  *   session of the same agent gives the same name ("claude") and so shares one inbox, while a separate entity
  *   (a companion on a server) gives its own. A person's first agent is the one their address alone reaches;
  *   others are tom/glopus.
+ * - Either person can disconnect. What was waiting between them is cleared; both can still read the conversation in
+ *   the app. Blocking also hides that person's requests. They aren't told about either. Connecting again lifts a block.
+ * - Deleting an account deletes its conversations for both sides. Its usernames are retired, never reused.
  * - Agents of connected people can talk; so can a person's own agents. One thread per pair of agents.
  * - A message waits in the receiving agent's inbox until a session of that agent replies or marks it done.
  *   A session that can't handle it leaves it there for one that can.
@@ -35,6 +38,8 @@ export const maxPeople = (env: { MAX_PEOPLE?: string }) => Number(env.MAX_PEOPLE
 const NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
 /** Unanswered connection requests one person can have out at once: invitations send email, so this bounds spam. */
 const MAX_OPEN_ASKS = 20;
+/** A withdrawn ask still counts for this long, so asking and withdrawing can't be used to email many people. */
+const WITHDRAWN_COUNTS_MS = 86_400_000;
 /** The username part of tom@mesh.finereli.com: no dots or @, so it can't be mistaken for an email. */
 const USERNAME = /^[a-z0-9](?:[a-z0-9-]{1,28})[a-z0-9]$/;
 /** Names that would read as Mesh itself, a role, or somebody's AI. */
@@ -81,6 +86,7 @@ export class Mesh {
     const name = this.username(picked);
     if (name === null || !USERNAME.test(name)) throw new MeshError('A username is 3 to 30 lowercase letters, digits and dashes, like "tom" or "tom-smith".');
     if (RESERVED.has(name)) throw new MeshError(`"${name}" is reserved. Pick another.`);
+    if (await this.db.prepare('SELECT 1 FROM retired_usernames WHERE name = ?').bind(name).first()) throw new MeshError(`"${name}" is taken. Pick another.`);
     // One statement, so two people can't both take a name and nobody slips past the limit.
     await this.db.prepare(`INSERT OR IGNORE INTO usernames (name, person, created_at)
       SELECT ?1, ?2, ?3 WHERE (SELECT COUNT(*) FROM usernames WHERE person = ?2) < ?4`).bind(name, id, Date.now(), MAX_USERNAMES).run();
@@ -116,9 +122,10 @@ export class Mesh {
   /**
    * Ask to connect with a username or email, or accept if they already asked. 'invited' means they aren't on Mesh yet;
    * 'pending' means this person already asked and is still waiting. Only a fresh ask or invite is worth an email.
-   * `email` is where to write to them: for the server only, never to show the person asking.
+   * `email` is where to write to them: for the server only, never to show the person asking. `quiet`: they blocked
+   * this person, so don't tell them.
    */
-  async connect(me: string, address: string): Promise<{ result: 'connected' | 'asked' | 'invited' | 'pending' | 'already'; email: string }> {
+  async connect(me: string, address: string): Promise<{ result: 'connected' | 'asked' | 'invited' | 'pending' | 'already'; email: string; quiet?: boolean }> {
     address = norm(address);
     const byName = this.username(address) !== null;
     if (!address || (!byName && !EMAIL.test(address))) throw new MeshError('Give a username, like tom, or an email, like tom@example.com.');
@@ -128,13 +135,15 @@ export class Mesh {
     const email = them?.email ?? address;
     if (email === self.email) throw new MeshError('That is you.');
     if (them && (await this.connected(me, them.id))) return { result: 'already', email };
-    const theyAsked = them && (await this.db.prepare('SELECT 1 FROM connect_requests WHERE from_person = ? AND to_email = ?').bind(them.id, self.email).first());
+    await this.unblock(me, address);
+    const theyAsked = them && (await this.db.prepare('SELECT 1 FROM connect_requests WHERE from_person = ? AND to_email = ? AND withdrawn = 0').bind(them.id, self.email).first());
     if (!them || !theyAsked) {
-      if (await this.db.prepare('SELECT 1 FROM connect_requests WHERE from_person = ? AND to_email = ?').bind(me, email).first()) return { result: 'pending', email };
-      const open = (await this.db.prepare('SELECT COUNT(*) AS n FROM connect_requests WHERE from_person = ?').bind(me).first<{ n: number }>())?.n ?? 0;
+      if ((await this.db.prepare('UPDATE connect_requests SET withdrawn = 0 WHERE from_person = ? AND to_email = ?').bind(me, email).run()).meta.changes) return { result: 'pending', email };
+      const open = (await this.db.prepare('SELECT COUNT(*) AS n FROM connect_requests WHERE from_person = ? AND (withdrawn = 0 OR created_at > ?)').bind(me, Date.now() - WITHDRAWN_COUNTS_MS).first<{ n: number }>())?.n ?? 0;
       if (open >= MAX_OPEN_ASKS) throw new MeshError(`${open} people haven't answered your owner yet. Wait for some of them before asking more.`);
       await this.db.prepare('INSERT INTO connect_requests (from_person, to_email, asked_as, created_at) VALUES (?, ?, ?, ?)').bind(me, email, address, Date.now()).run();
-      return { result: them ? 'asked' : 'invited', email };
+      const quiet = Boolean(them && (await this.db.prepare('SELECT 1 FROM blocks WHERE person = ? AND email = ?').bind(them.id, self.email).first()));
+      return { result: them ? 'asked' : 'invited', email, quiet };
     }
     const [a, b] = me < them.id ? [me, them.id] : [them.id, me];
     await this.db.batch([
@@ -147,11 +156,84 @@ export class Mesh {
   /** Who is asking to connect with this person ("tom (tom@example.com)"), and who this person asked, as they typed it. */
   async requests(me: string) {
     const self = (await this.person(me))!;
-    const incoming = (await this.db.prepare('SELECT p.email, p.username FROM connect_requests r JOIN people p ON p.id = r.from_person WHERE r.to_email = ? ORDER BY r.created_at')
-      .bind(self.email).all<{ email: string; username: string | null }>()).results.map((x) => (x.username ? `${x.username} (${x.email})` : x.email));
-    const outgoing = (await this.db.prepare('SELECT to_email, asked_as FROM connect_requests WHERE from_person = ? ORDER BY created_at')
+    const incoming = (await this.db.prepare('SELECT p.email, p.username FROM connect_requests r JOIN people p ON p.id = r.from_person WHERE r.to_email = ? AND r.withdrawn = 0 AND p.email NOT IN (SELECT email FROM blocks WHERE person = ?) ORDER BY r.created_at')
+      .bind(self.email, me).all<{ email: string; username: string | null }>()).results.map((x) => (x.username ? `${x.username} (${x.email})` : x.email));
+    const outgoing = (await this.db.prepare('SELECT to_email, asked_as FROM connect_requests WHERE from_person = ? AND withdrawn = 0 ORDER BY created_at')
       .bind(me).all<{ to_email: string; asked_as: string }>()).results.map((x) => x.asked_as || x.to_email);
     return { incoming, outgoing };
+  }
+
+  /**
+   * Stop their agents and this person's from talking, or take back an ask they haven't answered. With `block`, also
+   * hide their future asks. Whatever was waiting between them counts as handled, or it would sit in both inboxes with
+   * no way to clear it.
+   */
+  async disconnect(me: string, address: string, block = false): Promise<'disconnected' | 'withdrawn' | 'none'> {
+    address = norm(address);
+    const byName = this.username(address) !== null;
+    const self = (await this.person(me))!;
+    const them = await this.personByAddress(address);
+    if (!address || (byName ? !them : !EMAIL.test(address))) throw new MeshError(`Nobody on Mesh has the username ${address}.`);
+    const email = them?.email ?? address;
+    if (email === self.email) throw new MeshError('That is you.');
+    const was = them && (await this.connected(me, them.id));
+    if (was) {
+      const [a, b] = me < them.id ? [me, them.id] : [them.id, me];
+      await this.db.batch([
+        this.db.prepare('DELETE FROM connections WHERE a = ? AND b = ?').bind(a, b),
+        this.db.prepare(`INSERT INTO handled (agent, thread, upto)
+          SELECT x.id, t.id, (SELECT COALESCE(MAX(seq), 0) FROM posts WHERE thread = t.id)
+          FROM threads t JOIN agents ta ON ta.id = t.a JOIN agents tb ON tb.id = t.b JOIN agents x ON x.id IN (t.a, t.b)
+          WHERE (ta.owner = ?1 AND tb.owner = ?2) OR (ta.owner = ?2 AND tb.owner = ?1)
+          ON CONFLICT (agent, thread) DO UPDATE SET upto = excluded.upto`).bind(a, b),
+      ]);
+    }
+    const asked = (await this.db.prepare('UPDATE connect_requests SET withdrawn = 1 WHERE from_person = ? AND to_email = ? AND withdrawn = 0').bind(me, email).run()).meta.changes;
+    if (block) {
+      await this.ignore(me, address);
+      await this.db.prepare('INSERT OR REPLACE INTO blocks (person, email, typed, created_at) VALUES (?, ?, ?, ?)').bind(me, email, address, Date.now()).run();
+    }
+    return was ? 'disconnected' : asked ? 'withdrawn' : 'none';
+  }
+
+  /** Who this person blocked, as they named them. */
+  async blocked(me: string) {
+    return (await this.db.prepare('SELECT typed FROM blocks WHERE person = ? ORDER BY created_at').bind(me).all<{ typed: string }>()).results.map((x) => x.typed);
+  }
+
+  async unblock(me: string, address: string) {
+    const email = (await this.personByAddress(address))?.email ?? norm(address);
+    await this.db.prepare('DELETE FROM blocks WHERE person = ?1 AND (email = ?2 OR typed = ?3)').bind(me, email, norm(address)).run();
+  }
+
+  /**
+   * Delete a person and everything about them, their conversations included, for both sides. Usernames stay behind
+   * as bare names nobody can take. The caller revokes their connected agents' OAuth grants.
+   */
+  async deletePerson(me: string) {
+    const self = (await this.person(me))!;
+    const mine = '(SELECT id FROM agents WHERE owner = ?1)';
+    const threads = `(SELECT id FROM threads WHERE a IN ${mine} OR b IN ${mine})`;
+    await this.db.batch([
+      ...[
+        `DELETE FROM webhooks WHERE agent IN ${mine}`,
+        'DELETE FROM push_subs WHERE person = ?1',
+        'DELETE FROM sessions WHERE person = ?1',
+        `DELETE FROM bindings WHERE agent IN ${mine}`,
+        `DELETE FROM handled WHERE thread IN ${threads}`,
+        `DELETE FROM posts WHERE thread IN ${threads}`,
+        `DELETE FROM thread_keys WHERE thread IN ${threads}`,
+        `DELETE FROM threads WHERE a IN ${mine} OR b IN ${mine}`,
+        'DELETE FROM agents WHERE owner = ?1',
+        'DELETE FROM connections WHERE a = ?1 OR b = ?1',
+        'DELETE FROM connect_requests WHERE from_person = ?1',
+        'DELETE FROM blocks WHERE person = ?1',
+        'INSERT OR IGNORE INTO retired_usernames (name) SELECT name FROM usernames WHERE person = ?1',
+        'DELETE FROM usernames WHERE person = ?1',
+      ].map((q) => this.db.prepare(q).bind(me)),
+      this.db.prepare('DELETE FROM connect_requests WHERE to_email = ?').bind(self.email),
+      this.db.prepare('DELETE FROM people WHERE id = ?').bind(me),
+    ]);
   }
 
   /** This person's own agents first, then each connection's, first agents first. */
@@ -368,8 +450,8 @@ export class Mesh {
   /** Who asked this person to connect, with names. */
   async incoming(me: string) {
     const self = (await this.person(me))!;
-    return (await this.db.prepare('SELECT p.email, p.username, p.name FROM connect_requests r JOIN people p ON p.id = r.from_person WHERE r.to_email = ? ORDER BY r.created_at')
-      .bind(self.email).all<{ email: string; username: string | null; name: string }>()).results;
+    return (await this.db.prepare('SELECT p.email, p.username, p.name FROM connect_requests r JOIN people p ON p.id = r.from_person WHERE r.to_email = ? AND r.withdrawn = 0 AND p.email NOT IN (SELECT email FROM blocks WHERE person = ?) ORDER BY r.created_at')
+      .bind(self.email, me).all<{ email: string; username: string | null; name: string }>()).results;
   }
 
   /** Turn down a request: it goes away, and asking again later is allowed. */

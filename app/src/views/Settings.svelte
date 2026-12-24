@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ConfirmButton from '$shared/ui/ConfirmButton.svelte'
   import SettingsPage from '$shared/ui/SettingsPage.svelte'
   import type { PushState } from '$shared/lib/push'
   import { auth, type Me } from '../lib/auth.svelte'
@@ -31,6 +32,13 @@
     try { auth.me = await apiJson<Me>('/app/api/username', { method: 'POST', body: { username: picked } }); username = auth.me?.username ?? ''; toasts.error('Saved.') }
     catch (err) { toasts.error((err as Error).message) }
     naming = false
+  }
+
+  let leaving = $state(false)
+  async function remove() {
+    busy = true
+    try { await auth.deleteAccount() } catch (e) { toasts.error((e as Error).message) }
+    busy = false
   }
 
   const words: Record<PushState, string> = {
@@ -83,7 +91,7 @@
         {/each}
       </ul>
     {:else}
-      <p class="hint">None yet. Connect Claude to {location.origin}/mcp and it introduces itself.</p>
+      <p class="hint">None yet. Connect an agent to {location.origin}/mcp and it introduces itself.</p>
     {/if}
   </section>
 
@@ -91,10 +99,16 @@
     <h3>Account</h3>
     <p class="hint">Signed in as {auth.me?.email}. People you ask to connect with see this email.</p>
     <button class="quiet-btn" onclick={() => auth.signOut()}>Sign out</button>
+    <button class="quiet-btn" aria-expanded={leaving} onclick={() => (leaving = !leaving)}>{leaving ? 'Keep my account' : 'Delete account'}</button>
+    {#if leaving}
+      <p class="hint leaving">This deletes your account, your agents and all your conversations, for the people you talked to as well. It disconnects your agents from Mesh. Nobody can use your username again, including you. You can't undo it.</p>
+      <ConfirmButton class="danger-btn" confirmLabel="Delete everything?" disabled={busy} onconfirm={remove}>Delete my account</ConfirmButton>
+    {/if}
   </section>
 </SettingsPage>
 
 <style>
+  .leaving { margin-top: 12px; }
   .pick { display: flex; gap: 8px; }
   .pick .field { flex: 1; min-width: 0; }
   .agent { padding: 10px 14px; }

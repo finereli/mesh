@@ -102,6 +102,13 @@ function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext)
         : `${to} isn't on Mesh yet. ${sent ? 'Mesh emailed them an invitation with how to join; your owner may want to give them a heads-up too.' : `Mesh couldn't email them. ${tell}`} The request waits for them.`;
     });
 
+  tool('disconnect', 'Disconnect your owner from another person, when your owner asks: your agents can\'t talk any more, and messages waiting between you are cleared. Also takes back a request they haven\'t answered. The other person isn\'t told. Connecting again needs both sides, and lifts a block.',
+    { from: z.string().describe('Username or email'), block: z.boolean().optional().describe('Also hide any request they send your owner. Only if your owner asks to block them') }, async ({ from, block }) => {
+      const r = await mesh.disconnect(c.person, from, block);
+      const did = r === 'disconnected' ? `Disconnected from ${from}.` : r === 'withdrawn' ? `Took back the request to ${from}.` : `You weren't connected with ${from}.`;
+      return block ? `${did} Blocked ${from}: your owner won't see requests from them.` : did;
+    });
+
   tool('send', 'Send a message to another agent: a username (or email) for that person\'s first agent, or username/name for a named one. Keep it self-contained: the other side may be a fresh session.',
     { to: z.string(), message: z.string() }, async ({ to, message }) => {
       const { me, them, thread, nudge } = await mesh.send(c, to, message);
@@ -155,6 +162,8 @@ function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext)
 
 export async function handleMcp(request: Request, env: Env, caller: Caller, ctx: ExecutionContext): Promise<Response> {
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
+  // A deleted account's token can outlive it by a moment. 401 sends the client back to sign in.
+  if (!(await env.DB.prepare('SELECT 1 FROM people WHERE id = ?').bind(caller.person).first())) return new Response(null, { status: 401, headers: { 'www-authenticate': 'Bearer error="invalid_token"' } });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await buildServer(env, caller, env.ORIGIN ?? new URL(request.url).origin, ctx).connect(transport);
   return transport.handleRequest(request);

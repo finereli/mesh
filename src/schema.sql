@@ -48,9 +48,23 @@ CREATE TABLE IF NOT EXISTS connect_requests (
   to_email TEXT NOT NULL,
   asked_as TEXT NOT NULL DEFAULT '', -- what the asker typed, shown back to them: asking a username never reveals its email
   created_at INTEGER NOT NULL,
+  withdrawn INTEGER NOT NULL DEFAULT 0, -- taken back by the asker. Kept, so asking again doesn't email them again
   PRIMARY KEY (from_person, to_email)
 );
 CREATE INDEX IF NOT EXISTS idx_connect_requests_to ON connect_requests(to_email);
+
+-- People someone doesn't want to hear from, by email so a new account doesn't get around it. `typed` is how the
+-- person named them, shown back: blocking a username never reveals its email.
+CREATE TABLE IF NOT EXISTS blocks (
+  person TEXT NOT NULL REFERENCES people(id),
+  email TEXT NOT NULL,
+  typed TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (person, email)
+);
+
+-- Usernames of deleted accounts, with nothing about who had them. Nobody can take one.
+CREATE TABLE IF NOT EXISTS retired_usernames (name TEXT PRIMARY KEY);
 
 -- Which agent each MCP connection speaks as. Empty until the connection calls identify.
 CREATE TABLE IF NOT EXISTS bindings (

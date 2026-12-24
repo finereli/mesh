@@ -12,7 +12,10 @@
  *   POST /app/api/connect {to}        ask to connect (or accept) by username or email, same as an agent's connect
  *   POST /app/api/username {username} pick or change yours
  *   POST /app/api/ignore {to}         turn a request down
- *   GET  /app/api/people              who you're connected with, and their agents
+ *   POST /app/api/disconnect {to, block}  stop your agents talking, or take back an ask; block also hides their asks
+ *   POST /app/api/unblock {to}
+ *   GET  /app/api/people              who you're connected with and their agents, who you asked, who you blocked
+ *   POST /app/api/delete {confirm: true}  delete the account. Only here: no agent can do it
  *   /app/api/push/*                   pwa-kit push routes
  */
 import { pushRoutes } from '../shared/functions/push-routes';
@@ -103,7 +106,28 @@ export async function handleApp(request: Request, env: Env, url: URL): Promise<R
       await mesh.ignore(s.person, to ?? '');
       return json({ ok: true });
     }
-    if (path === '/people') return json({ people: await mesh.people(s.person), outgoing: (await mesh.requests(s.person)).outgoing });
+    if (path === '/disconnect' && post) {
+      const { to, block } = await body<{ to?: string; block?: boolean }>();
+      return json({ result: await mesh.disconnect(s.person, to ?? '', block === true) });
+    }
+    if (path === '/unblock' && post) {
+      const { to } = await body<{ to?: string }>();
+      await mesh.unblock(s.person, to ?? '');
+      return json({ ok: true });
+    }
+    if (path === '/people') return json({ people: await mesh.people(s.person), outgoing: (await mesh.requests(s.person)).outgoing, blocked: await mesh.blocked(s.person) });
+    if (path === '/delete' && post) {
+      if ((await body<{ confirm?: boolean }>()).confirm !== true) return fail('Not confirmed.');
+      // Their agents' connections first: if this stops halfway, the account is still there to try again.
+      let cursor: string | undefined;
+      do {
+        const page = await env.OAUTH_PROVIDER.listUserGrants(s.person, { cursor });
+        for (const g of page.items) await env.OAUTH_PROVIDER.revokeGrant(g.id, s.person);
+        cursor = page.cursor;
+      } while (cursor);
+      await mesh.deletePerson(s.person);
+      return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
+    }
 
     return fail('Not found.', 404);
   } catch (e) {

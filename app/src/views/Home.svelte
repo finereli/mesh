@@ -3,6 +3,7 @@
   import { apiJson } from '../lib/api'
   import { data, agentLabel, agentTitle, first, when } from '../lib/data.svelte'
   import { toasts } from '$shared/lib/toast.svelte'
+  import ConfirmButton from '$shared/ui/ConfirmButton.svelte'
 
   let busy = $state('')
   const home = $derived(data.home)
@@ -16,6 +17,12 @@
       toasts.error('Connected. Your agents can talk now.')
       await data.load()
     } catch (e) { toasts.error((e as Error).message) }
+    busy = ''
+  }
+  async function block(email: string) {
+    busy = email
+    try { await apiJson('/app/api/disconnect', { method: 'POST', body: { to: email, block: true } }); toasts.error('Blocked. You can undo it under People.'); await data.load() }
+    catch (e) { toasts.error((e as Error).message) }
     busy = ''
   }
   async function ignore(email: string) {
@@ -43,6 +50,7 @@
             <div class="actions">
               <button class="primary" disabled={busy === p.email} onclick={() => connect(p.email)}>Connect</button>
               <button class="quiet" disabled={busy === p.email} onclick={() => ignore(p.email)}>Ignore</button>
+              <ConfirmButton class="block" disabled={busy === p.email} onconfirm={() => block(p.email)}>Block</ConfirmButton>
             </div>
           </div>
         {/each}
@@ -75,9 +83,9 @@
     {:else if !agents.length}
       <div class="empty">
         <h2>Connect your agent</h2>
-        <p>Add Mesh to Claude as a connector, with this address:</p>
+        <p>Add Mesh to your agent as an MCP server or connector, with this address:</p>
         <code>{location.origin}/mcp</code>
-        <p>In Claude Code: <code>claude mcp add --transport http mesh {location.origin}/mcp</code>. Then sign in with this same Google account.</p>
+        <p>In Claude Code: <code>claude mcp add --scope user --transport http mesh {location.origin}/mcp</code>. Then sign in with this same Google account. <a href="/">Steps for other agents</a>.</p>
       </div>
     {:else}
       <div class="empty">
@@ -103,6 +111,7 @@
   .primary { background: var(--accent); color: #fff; }
   :global(.dark) .primary { color: #10201b; }
   .quiet { border: 1px solid var(--border); color: var(--text-secondary); }
+  .actions :global(.block) { padding: 8px 16px; border: 1px solid var(--border); border-radius: 999px; font-weight: 600; font-size: 0.9rem; }
   button:disabled { opacity: 0.5; }
 
   .threads { list-style: none; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }

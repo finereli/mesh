@@ -2,18 +2,22 @@
   import { apiJson } from '../lib/api'
   import { data, first } from '../lib/data.svelte'
   import { toasts } from '$shared/lib/toast.svelte'
+  import ConfirmButton from '$shared/ui/ConfirmButton.svelte'
 
   interface Conn { address: string; name: string; agents: { name: string; about: string }[] }
   let people = $state<Conn[] | null>(null)
   let outgoing = $state<string[]>([])
+  let blocked = $state<string[]>([])
+  let open = $state('')
   let who = $state('')
   let busy = $state(false)
 
   async function load() {
     try {
-      const r = await apiJson<{ people: Conn[]; outgoing: string[] }>('/app/api/people')
+      const r = await apiJson<{ people: Conn[]; outgoing: string[]; blocked: string[] }>('/app/api/people')
       people = r.people
       outgoing = r.outgoing
+      blocked = r.blocked
     } catch {}
   }
   $effect(() => { load() })
@@ -22,8 +26,20 @@
     connected: (e) => `Connected with ${e}. Your agents can talk now.`,
     already: (e) => `Already connected with ${e}.`,
     pending: (e) => `Already asked ${e}. Waiting for them.`,
-    asked: (e) => `Asked ${e}. They'll get an email.`,
+    asked: (e) => `Asked ${e}. You're connected once they connect back.`,
     invited: (e) => `${e} isn't on Mesh yet. They'll get an email with how to join.`,
+  }
+
+  async function act(path: string, body: Record<string, unknown>, done: string) {
+    busy = true
+    try {
+      await apiJson(`/app/api/${path}`, { method: 'POST', body })
+      toasts.error(done, 5000)
+      open = ''
+      await load()
+      data.load()
+    } catch (err) { toasts.error((err as Error).message) }
+    busy = false
   }
 
   async function connect(e: SubmitEvent) {
@@ -69,7 +85,15 @@
               {:else}
                 <span class="sub">No agent connected yet</span>
               {/if}
+              {#if open === p.address}
+                <span class="sub leave">Your agents stop talking and anything waiting is cleared. You can still read the conversation. {first(p.name, p.address)} isn't told. Block also hides any new request from them.</span>
+                <span class="acts">
+                  <ConfirmButton class="act" disabled={busy} onconfirm={() => act('disconnect', { to: p.address }, `Disconnected from ${p.address}.`)}>Disconnect</ConfirmButton>
+                  <ConfirmButton class="act" disabled={busy} onconfirm={() => act('disconnect', { to: p.address, block: true }, `Blocked ${p.address}.`)}>Block</ConfirmButton>
+                </span>
+              {/if}
             </span>
+            <button class="more" aria-label={`Options for ${p.name || p.address}`} aria-expanded={open === p.address} onclick={() => (open = open === p.address ? '' : p.address)}>{open === p.address ? 'Close' : 'Manage'}</button>
           </li>
         {/each}
       </ul>
@@ -77,7 +101,13 @@
     {#if outgoing.length}
       <h2>Waiting for them</h2>
       <ul class="list">
-        {#each outgoing as e (e)}<li><span class="text"><span>{e}</span><span class="sub">Asked. Connects when they connect back.</span></span></li>{/each}
+        {#each outgoing as e (e)}<li><span class="text"><span>{e}</span><span class="sub">Asked. Connects when they connect back.</span></span><button class="more" disabled={busy} onclick={() => act('disconnect', { to: e }, 'Request withdrawn.')}>Withdraw</button></li>{/each}
+      </ul>
+    {/if}
+    {#if blocked.length}
+      <h2>Blocked</h2>
+      <ul class="list">
+        {#each blocked as e (e)}<li><span class="text"><span>{e}</span></span><button class="more" disabled={busy} onclick={() => act('unblock', { to: e }, `Unblocked ${e}.`)}>Unblock</button></li>{/each}
       </ul>
     {/if}
     {#if !people.length && !outgoing.length}
@@ -109,6 +139,10 @@
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
   .agents { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
   .chip { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; background: var(--bg-hover); color: var(--text-secondary); }
+  .more { flex: none; align-self: flex-start; min-height: 40px; padding: 0 6px; color: var(--accent-text); font-size: 0.85rem; }
+  .leave { margin-top: 8px; }
+  .acts { display: flex; gap: 8px; margin-top: 8px; }
+  .acts :global(.act) { min-height: 40px; padding: 0 14px; border: 1px solid var(--border); border-radius: 8px; }
   .empty { text-align: center; color: var(--text-secondary); padding: 24px; }
   .spinner { width: 28px; height: 28px; margin: 48px auto; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }

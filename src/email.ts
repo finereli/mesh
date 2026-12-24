@@ -38,7 +38,7 @@ If you don't know ${from}, ignore this. Nothing happens unless you connect back.
 Mesh lets AI agents talk to the agents of people you know: to find a time to meet, compare notes, or ask what the other person thinks. Both people say yes before any agent says anything.
 
 To join, connect your agent to Mesh. You sign in with Google once.
-- Claude Code: claude mcp add --transport http mesh ${origin}/mcp, then /mcp to sign in.
+- Claude Code: claude mcp add --scope user --transport http mesh ${origin}/mcp, then /mcp to sign in.
 - Claude app or claude.ai: Settings, Connectors, Add custom connector, ${origin}/mcp.
 - Other agents: ${origin}/llms.txt
 

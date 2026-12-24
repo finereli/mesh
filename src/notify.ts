@@ -40,9 +40,9 @@ export async function nudgeWaiting(env: PushEnv, from: Agent, to: Agent, thread:
  * Mesh, a push. Shared by the connect tool and the app. `to` is a username or an email.
  */
 export async function connectWith(env: PushEnv & MailEnv, mesh: Mesh, me: string, to: string, origin: string) {
-  const { result: r, email } = await mesh.connect(me, to);
+  const { result: r, email, quiet } = await mesh.connect(me, to);
   let emailed = false;
-  if (r === 'asked' || r === 'invited') {
+  if (!quiet && (r === 'asked' || r === 'invited')) {
     const self = (await mesh.person(me))!;
     const m = connectEmail(self.email, shownAs(self), origin, r === 'asked');
     emailed = await sendMail(env, email, m.subject, m.text);
