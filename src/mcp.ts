@@ -160,7 +160,7 @@ function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext)
     async (a) => `Done with ${fullName(await mesh.done(c, a.with))}'s messages.`);
 
   const report = { service: 'Mesh', repo: REPO, public: true, never: 'message contents, or anyone\'s name, email or username' };
-  const token = env.GITHUB_TOKEN;
+  const token = env.GITHUB_MESH_TOKEN;
   if (token) tool('send_feedback', feedbackTool(report).description, {
     kind: z.enum(['bug', 'idea']).describe(KIND_HELP),
     title: z.string().min(TITLE.min).max(TITLE.max).describe(TITLE_HELP),

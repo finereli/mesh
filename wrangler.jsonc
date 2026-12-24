@@ -21,7 +21,9 @@
   // Sign-ups stop at MAX_PEOPLE (default 100); people who already have an account can always sign in.
 
   // Invitations go out through Resend when the RESEND_API_KEY secret is set; finereli.com must be verified there.
-  "vars": { "MAIL_FROM": "mesh@finereli.com" },
+  // Agents' reports become issues here when the GITHUB_MESH_TOKEN secret is set (this repository only, Issues read and
+  // write). FEEDBACK_PR is the pull request that wakes the session handling them.
+  "vars": { "MAIL_FROM": "mesh@finereli.com", "FEEDBACK_PR": "1" },
 
   // The app (app/, built into public/app by `npm run build`). Static files under /app/ come straight from assets;
   // anything else, /app/api/ included, falls through to the Worker.

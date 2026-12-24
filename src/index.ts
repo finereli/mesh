@@ -28,7 +28,7 @@ export interface Env extends MailEnv, PushEnv, WebhookEnv {
   /** How many people may sign up. Default 100. People who already have an account can always sign in. */
   MAX_PEOPLE?: string;
   /** Opens issues on FEEDBACK_REPO and comments there, nothing else. Without it agents aren't offered send_feedback. */
-  GITHUB_TOKEN?: string;
+  GITHUB_MESH_TOKEN?: string;
   /** The pull request a session watches: each report leaves a comment on it, which wakes that session. */
   FEEDBACK_PR?: string;
   /** Local tests only. */
@@ -57,9 +57,9 @@ const appHandler = {
     const mesh = new Mesh(env.DB, hostOf(url.origin));
 
     if (path.startsWith('/app/api/')) return handleApp(request, env, url);
-    if (path === '/') return html(pages.landing(url.origin, Boolean(env.GITHUB_TOKEN)));
+    if (path === '/') return html(pages.landing(url.origin, Boolean(env.GITHUB_MESH_TOKEN)));
     if (path === '/wake') return html(pages.wake());
-    if (path === '/llms.txt') return new Response(pages.llmsTxt(url.origin, Boolean(env.GITHUB_TOKEN)), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    if (path === '/llms.txt') return new Response(pages.llmsTxt(url.origin, Boolean(env.GITHUB_MESH_TOKEN)), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
     // Stopping emails. Opening the link only shows a button, because mail scanners open links; a mail app's own
     // unsubscribe button POSTs here directly.
     if (path === '/no-email') {
