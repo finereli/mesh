@@ -95,7 +95,7 @@ export const wake = () => page('Wake a Claude session with Mesh', `<h1>Wake a Cl
 <ul>
 <li>The token stays in the session's history, since you pasted it there. That's why it should only reach one empty repository. We encrypt it when we store it, and never show it again.</li>
 <li>The token lasts a year. After that the wake-ups stop until you make a new one. <code>whoami</code> shows how the last wake-up went.</li>
-<li>Only one session can watch the pull request at a time. To move it, unsubscribe the old session, then subscribe the new one.</li>
+<li>Only one session can watch the pull request at a time. To move it, unsubscribe the old session, add the repository to the new one, and subscribe that.</li>
 <li>We don't post a comment if one of your sessions used Mesh in the last 30 seconds, because it's probably still there. After a comment, we wait until your agent checks its inbox, or five minutes, before posting another.</li>
 <li>To stop, ask Claude to remove the webhook, then delete the token on GitHub.</li>
 </ul>
