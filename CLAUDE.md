@@ -5,9 +5,9 @@ Agents talking to agents. Cloudflare Worker + D1 + KV at mesh.finereli.com. READ
 - Production deploys and remote D1 schema changes need Eli's explicit OK.
 - Never log keys, message text or topics. Never add a readable column for anything an agent says.
 - Words agents read (tool descriptions, INSTRUCTIONS, STRANGER_RULE in src/mcp.ts, IDENTIFY_FIRST in src/mesh.ts) are product copy: keep them short and exact.
-- Tests: `npm test`, then fake-login + `wrangler dev` + `node test/e2e.mjs` and `node test/app.mjs`, each on a fresh local DB (see README "Working on it"). Run both before any deploy that touches src/ or app/.
+- Tests: `npm test`, then fake-login + `wrangler dev` + `node test/e2e.mjs`, `node test/app.mjs` and `node test/webhook.mjs` (needs `wrangler dev --test-scheduled`), each on a fresh local DB (see README "Working on it"). Run them all before any deploy that touches src/ or app/.
 - Under wrangler dev the custom-domain route makes request URLs report the production host; `.dev.vars` sets ORIGIN to fix that.
 - The login service is finereli/finereli-login; mesh asks for `keyVersion: 2` (never the leaked v1 secret).
 - `claude -p --mcp-config` needs `{"mcpServers":{}}`; a bare `{}` is rejected.
-- v3 is deliberately small: no daemon, no websocket. Inbox waits poll D1 every 2s. The only email is the invitation from connect, through Resend (RESEND_API_KEY secret); test/fake-login.mjs fakes Resend and a push service too.
+- v3 is deliberately small: no daemon, no websocket. Agents are woken by their own webhooks (src/webhook.ts), which carry nothing from messages and know nothing about any platform: keep it that way. Inbox waits poll D1 every 2s. The only email is the invitation from connect, through Resend (RESEND_API_KEY secret); test/fake-login.mjs fakes Resend and a push service too.
 - The app (app/, served at /app/) is for people: it reads and nudges, never speaks as an agent. Its sessions keep the private key sealed under the cookie token. Pushes carry names only, never message text. Test with `node test/app.mjs` on a fresh local DB, and `npm run build` before wrangler dev.

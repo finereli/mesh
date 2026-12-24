@@ -242,12 +242,15 @@ export class Mesh {
     const until = Date.now() + Math.min(Math.max(seconds, 0), 55) * 1000;
     const mark = (w: { posts: Post[] }[], r: { incoming: string[] }) => `${Math.max(0, ...w.flatMap((x) => x.posts.map((p) => p.seq)))}:${r.incoming.join()}`;
     let start: string | undefined;
+    let polls = 0;
     for (;;) {
       const waiting = await this.waiting(c), requests = await this.requests(c.person);
       const now = mark(waiting, requests);
       start ??= now;
       if (now !== start || Date.now() >= until) return { waiting, requests };
       await new Promise((r) => setTimeout(r, 2000));
+      // A session waiting here is live: keep it marked so (webhooks and pushes don't wake what's already awake).
+      if (++polls % 5 === 0) await this.db.prepare('UPDATE agents SET seen_at = ? WHERE id = (SELECT agent FROM bindings WHERE conn = ?)').bind(Date.now(), c.conn).run();
     }
   }
 

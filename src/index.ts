@@ -13,6 +13,7 @@ import { Mesh, MeshError, type Caller } from './mesh.js';
 import { handleApp } from './app.js';
 import { SignInError, loginService, signIn } from './signin.js';
 import type { PushEnv } from './notify.js';
+import { Webhooks, type WebhookEnv } from './webhook.js';
 import * as pages from './pages.js';
 import type { MailEnv } from './email.js';
 // @ts-ignore - bundled as text (see "rules" in wrangler.jsonc)
@@ -20,7 +21,7 @@ import LOGO_SVG from '../logos/export/logo.svg';
 // @ts-ignore - bundled as data (see "rules" in wrangler.jsonc)
 import TOUCH_ICON from '../logos/export/logo-180.png';
 
-export interface Env extends MailEnv, PushEnv {
+export interface Env extends MailEnv, PushEnv, WebhookEnv {
   DB: D1Database;
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
@@ -87,7 +88,7 @@ const appHandler = {
 
 const oauth = new OAuthProvider({
   apiRoute: ['/mcp'],
-  apiHandler: { fetch: (request: Request, env: Env, ctx: ExecutionContext & { props: Caller }) => handleMcp(request, env, ctx.props) } as any,
+  apiHandler: { fetch: (request: Request, env: Env, ctx: ExecutionContext & { props: Caller }) => handleMcp(request, env, ctx.props, ctx) } as any,
   defaultHandler: appHandler as any,
   authorizeEndpoint: '/authorize',
   tokenEndpoint: '/token',
@@ -98,4 +99,6 @@ const oauth = new OAuthProvider({
 
 export default {
   fetch: (request: Request, env: Env, ctx: ExecutionContext) => oauth.fetch(request, env, ctx),
+  // Every minute: webhook wake-ups that were held (a burst, a live session) or are being retried.
+  scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) => ctx.waitUntil(new Webhooks(env).sweep()),
 };

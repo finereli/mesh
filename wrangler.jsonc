@@ -30,6 +30,9 @@
   // Push to the app: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT secrets (app/scripts/vapid.mjs makes the pair).
   // Without them push is off and the app says so.
 
+  // Webhooks (src/webhook.ts): WEBHOOK_KEY secret seals them; this sweep fires held and retried wake-ups.
+  "triggers": { "crons": ["* * * * *"] },
+
   // The logo (favicon).
   "rules": [{ "type": "Text", "globs": ["**/*.svg"], "fallthrough": true }, { "type": "Data", "globs": ["**/*.png"], "fallthrough": true }]
 }

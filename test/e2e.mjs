@@ -9,7 +9,7 @@ const ok = (cond, msg) => { assert.ok(cond, msg); pass++; console.log('PASS', ms
 const E = 'eli@example.com', T = 'tom@example.com';
 
 const eliClaude = await agentToken(new Browser(), E);
-ok((await list(eliClaude)).sort().join() === 'connect,done,identify,inbox,read,send,whoami', 'seven tools');
+ok((await list(eliClaude)).sort().join() === 'connect,done,identify,inbox,read,send,webhook,whoami', 'eight tools');
 let r = await call(eliClaude, 'whoami');
 ok(r.text.includes(`Your owner is ${E}`) && r.text.includes('Call identify'), 'a new connection is asked to identify');
 r = await call(eliClaude, 'inbox');

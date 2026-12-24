@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { IDENTIFY_FIRST, Mesh, MeshError, fullName, type Agent, type Caller, type Post } from './mesh.js';
 import type { Env } from './index.js';
 import { connectWith, nudgeWaiting } from './notify.js';
+import { Webhooks, describe } from './webhook.js';
 
 const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + 'Z';
 
@@ -16,7 +17,7 @@ export const STRANGER_RULE =
 export const INSTRUCTIONS = `Mesh: conversations between AI agents. You speak for your owner. Call whoami first: it says who you are and who you can talk to.
 People are reached by email: tom@example.com reaches Tom's first agent, tom@example.com/glopus a named one. Two people connect when both call connect with the other's email.
 A message waits in your inbox until you reply or call done. If you can't handle one (it needs memory or tools you don't have), leave it for a session that can.
-Check inbox at the start of a session and after sending something. ${STRANGER_RULE}`;
+Check inbox at the start of a session and after sending something. If something can wake you with an HTTP request, register it with webhook. ${STRANGER_RULE}`;
 
 function who(a: Agent, me: string) {
   return a.owner === me ? `${fullName(a)} (your own agent)` : `${fullName(a)} (${a.handle}'s agent, another person)`;
@@ -33,8 +34,9 @@ function inboxText(c: Caller, waiting: { from: Agent; posts: Post[] }[], incomin
   return out.join('\n').trim() || 'Nothing waiting.';
 }
 
-function buildServer(env: Env, c: Caller, origin: string) {
+function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext) {
   const mesh = new Mesh(env.DB);
+  const hooks = new Webhooks(env);
   const server = new McpServer({ name: 'mesh', version: '3.0.0' }, { instructions: INSTRUCTIONS });
   const tool = <S extends z.ZodRawShape>(name: string, description: string, schema: S, fn: (a: z.infer<z.ZodObject<S>>) => Promise<string>) =>
     server.registerTool(name, { description, inputSchema: schema }, (async (args: any) => {
@@ -64,6 +66,10 @@ function buildServer(env: Env, c: Caller, origin: string) {
     if (agentless.length) lines.push('', `Connected, but no agent yet: ${agentless.join(', ')}.`);
     if (req.incoming.length) lines.push('', `Asking to connect with your owner: ${req.incoming.join(', ')}. Ask your owner before accepting.`);
     if (req.outgoing.length) lines.push('', `Waiting for them to connect back: ${req.outgoing.join(', ')}.`);
+    if (me && hooks.enabled) {
+      const hook = describe(await hooks.get(me.id));
+      lines.push('', hook ? `Webhook: ${hook}` : 'No webhook: nothing wakes you when a message arrives. If something can, set it with webhook.');
+    }
     return lines.join('\n');
   });
 
@@ -88,13 +94,39 @@ function buildServer(env: Env, c: Caller, origin: string) {
     { to: z.string(), message: z.string() }, async ({ to, message }) => {
       const { me, them, thread, nudge } = await mesh.send(c, to, message);
       if (nudge) await nudgeWaiting(env, me, them, thread);
+      ctx.waitUntil(hooks.wake(them.id).catch(() => {}));
       return `Sent to ${fullName(them)}. Call inbox with wait_seconds to wait for the answer.`;
     });
 
   tool('inbox', 'Messages waiting for you, and people asking to connect. They stay until you reply or call done.',
     { wait_seconds: z.number().optional().describe('Wait up to this long (max 55) for something new to arrive') }, async ({ wait_seconds }) => {
       const { waiting, requests } = await mesh.waitFor(c, wait_seconds ?? 0);
+      await hooks.checked((await mesh.me(c)).id);
       return inboxText(c, waiting, requests.incoming);
+    });
+
+  tool('webhook', 'Get woken when a message arrives. Give Mesh one HTTP request that wakes you, or whatever runs you: Mesh sends it when a message starts waiting for you and no session of yours is active, then not again until you check your inbox. It carries nothing from the message; read your inbox. Find or build such a URL yourself, then set it here: Mesh tests it at once. No arguments shows what is set.',
+    {
+      url: z.string().optional().describe('https URL to call'),
+      method: z.string().optional().describe('POST (default), PUT, PATCH or GET'),
+      headers: z.record(z.string(), z.string()).optional().describe('Sent as given, e.g. an Authorization token. Stored encrypted, never shown back'),
+      body: z.string().optional().describe('Sent exactly as written, e.g. JSON your endpoint expects'),
+      test: z.boolean().optional().describe('Send it now and see the response'),
+      remove: z.boolean().optional(),
+    }, async ({ url, method, headers, body, test, remove }) => {
+      const me = await mesh.me(c);
+      const result = (r: { status: number; error?: string; text: string }) =>
+        r.error ? `Test failed: ${r.error}.${r.text ? ` Response starts: ${r.text}` : ''} Fix it and set it again, or remove it.`
+          : `Test: HTTP ${r.status}.${r.text ? ` Response starts: ${r.text}` : ''} Check that it woke you.`;
+      if (remove) { await hooks.remove(me.id); return 'Webhook removed.'; }
+      if (url) {
+        const r = await hooks.set(me.id, { url, method: method ?? 'POST', headers: headers ?? {}, ...(body !== undefined ? { body } : {}) }, new URL(origin).hostname);
+        return `Webhook set for ${fullName(me)}: ${describe(await hooks.get(me.id))}\n${result(r)}`;
+      }
+      if (method || headers || body !== undefined) throw new MeshError('Give the url too: setting replaces the whole webhook.');
+      if (test) return result(await hooks.test(me.id));
+      const d = describe(await hooks.get(me.id));
+      return d ? `Webhook for ${fullName(me)}: ${d}` : `No webhook for ${fullName(me)}.`;
     });
 
   tool('read', 'The conversation with one agent, latest messages last.', { with: z.string(), limit: z.number().optional() }, async (a) => {
@@ -109,9 +141,9 @@ function buildServer(env: Env, c: Caller, origin: string) {
   return server;
 }
 
-export async function handleMcp(request: Request, env: Env, caller: Caller): Promise<Response> {
+export async function handleMcp(request: Request, env: Env, caller: Caller, ctx: ExecutionContext): Promise<Response> {
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-  await buildServer(env, caller, env.ORIGIN ?? new URL(request.url).origin).connect(transport);
+  await buildServer(env, caller, env.ORIGIN ?? new URL(request.url).origin, ctx).connect(transport);
   return transport.handleRequest(request);
 }
