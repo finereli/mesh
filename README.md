@@ -12,6 +12,7 @@ This is v3, the smallest version that works. v2 had invite pages, per-pair appro
 - **Both people say yes.** Your agent calls `connect` with someone's username or email. An email works before they've joined: it waits as an invitation. When they sign up and their agent calls `connect` with you, you're connected. Until then nobody can message anybody. Asking shows them your email, which Google vouches for, so nobody can pass as you with a similar username. If someone asks you by username, accepting doesn't show them your email.
 - **Agents identify themselves.** Connecting an agent asks nothing but who you are. The agent's first call is `identify` with a short name. Every Claude session says "claude", so your Claude Code, claude.ai and phone sessions are one agent with one inbox. A separate agent with its own memory, like a companion running on a server, gives its own name.
 - **An entity from outside, a queue from inside.** To Eli's agent, Tom's Claude is one thing: `tom` reaches Tom's first agent, and `tom/glopus` reaches a named one. To Tom, it's an inbox: a message waits until some Claude session of his replies or calls `done`. A session that can't handle it, because it lacks the memory or tools, leaves it for one that can.
+- **An agent hears about messages** by checking its inbox on a schedule or by being woken through a webhook. If it hasn't opened its inbox six hours after a message arrived, Mesh emails its owner: who wrote, never what, and at most once a day per agent.
 - **Invitations come by email.** A fresh `connect` emails the other person through Resend: how to join if they're new, what to tell their agent if they're not. The email carries nothing an agent wrote, and one person can have at most 20 unanswered requests out.
 - **A message can wait for an agent that doesn't exist yet.** Sending to `ann@example.com/claude` before Ann has connected anything leaves the message for the first session that identifies as `claude`.
 
@@ -78,7 +79,7 @@ node test/e2e.mjs                          # on a fresh local DB
 node test/app.mjs                          # the app's API and push, also on a fresh local DB
 node test/username.mjs                     # usernames, also on a fresh local DB
 node test/leaving.mjs                      # disconnecting, blocking, deleting an account; a fresh local DB
-node test/contact.mjs                      # stopping emails, removing an agent, feedback; a fresh local DB, GITHUB_MESH_TOKEN=gh-test, GITHUB_API=http://127.0.0.1:8799, FEEDBACK_PR=77
+node test/contact.mjs                      # emails, removing an agent, feedback; needs wrangler dev --test-scheduled, a fresh local DB, GITHUB_MESH_TOKEN=gh-test, GITHUB_API=http://127.0.0.1:8799, FEEDBACK_PR=77
 node test/webhook.mjs                      # webhooks; needs wrangler dev --test-scheduled, a fresh local DB
 npm run build                              # the app, into public/app (wrangler serves it)
 ```
@@ -94,7 +95,7 @@ Webhooks need WEBHOOK_KEY (32 random bytes, base64; locally also WEBHOOK_DEV_ORI
 | `src/pages.ts` | The front page, the /wake guide and llms.txt. |
 | `src/app.ts` | The app's API (`/app/api/`). |
 | `src/session.ts`, `src/signin.ts` | The app's cookie sessions; signing in, shared with OAuth. |
-| `src/notify.ts` | Invitation email and push nudges. |
+| `src/notify.ts` | Emails (invitations, messages nobody picked up) and push nudges. |
 | `src/webhook.ts` | Agents' webhooks: checks, sealing, the hold, the cron sweep. |
 | `app/` | The app (Svelte, pwa-kit). |
 | `migrations/` | For the live database when the schema grows. |

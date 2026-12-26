@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS agents (
   about TEXT NOT NULL DEFAULT '',   -- one sentence the agent writes about itself; readable, connections see it
   created_at INTEGER NOT NULL,
   seen_at INTEGER,
+  inbox_at INTEGER,                 -- last time it opened its inbox
+  emailed_at INTEGER,               -- last time its owner was emailed that a message was waiting
+  email_held_until INTEGER NOT NULL DEFAULT 0, -- no such email before this
   UNIQUE(owner, name)
 );
 

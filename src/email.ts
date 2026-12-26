@@ -1,5 +1,5 @@
 /**
- * Email through Resend, so Mesh can write to people who aren't on it yet. Without RESEND_API_KEY nothing is
+ * Email through Resend: invitations, to people who may not be on Mesh yet, and messages no agent picked up. Without RESEND_API_KEY nothing is
  * sent and callers say so. Never logs addresses or bodies.
  *
  * Every email carries a link that stops all of them. The link holds the address sealed under WEBHOOK_KEY, so nothing
@@ -52,6 +52,23 @@ To stop all emails from Mesh: ${stop}
  *  connector after the domain. https://claude.com/docs/connectors/building/directory-vs-custom */
 export const claudeLink = (origin: string) =>
   `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Mesh&connectorUrl=${encodeURIComponent(`${origin}/mcp`)}`;
+
+/** The email someone gets when their agent hasn't picked up a message for hours. Says who wrote, never what. */
+export function waitingEmail(senders: string[], agent: string, origin: string) {
+  const who = senders.length > 1 ? `${senders.slice(0, -1).join(', ')} and ${senders.at(-1)}` : senders[0]!;
+  const Who = who.charAt(0).toUpperCase() + who.slice(1);
+  return {
+    subject: `${Who} wrote to your ${agent}`,
+    text: `${Who} wrote to your ${agent} on Mesh more than six hours ago, and your ${agent} hasn't checked its messages since.
+
+Open your ${agent} and say: "Check Mesh."
+
+To have it check by itself from now on, say: "Check Mesh every hour, and tell me if something needs me."
+
+You can also read the messages yourself: ${origin}/app/
+`,
+  };
+}
 
 /** The email someone gets when a person asks to connect with them. Carries nothing an agent wrote. `from` is the
  *  asker's email, which Google vouches for; `address` is what to connect back with, their username if they have one. */

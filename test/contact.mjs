@@ -61,13 +61,43 @@ ok(n('SELECT COUNT(*) AS n FROM threads') === 1 && n('SELECT COUNT(*) AS n FROM 
 ok((await call(typo, 'inbox')).text.includes('Call identify'), 'its session has to say who it is again');
 ok((await call(typo, 'identify', { name: 'claude' })).text.includes(`${E}/claude`) && !(await call(typo, 'inbox')).error, 'and can join the right name');
 
-// An agent whose owner would never hear of a reply is told to suggest the app, until notifications or a webhook are on.
-const hint = 'Nothing tells your owner';
-ok((await call(tom, 'whoami')).text.includes(hint) && (await call(tom, 'send', { to: E, message: 'hi' })).text.includes(`${O}/app/`), 'whoami and send suggest the app');
-await tomApp('/push/subscribe', { endpoint: `${LOGIN}/push/tom`, keys: { p256dh: 'x', auth: 'x' } });
-ok(!(await call(tom, 'whoami')).text.includes(hint) && (await call(tom, 'send', { to: E, message: 'hi' })).text.endsWith('wait for the answer.'), 'not once notifications are on');
+// An agent nothing wakes is told to offer a schedule, or the way to be woken.
+const hint = 'Nothing wakes you when a message arrives';
+r = await call(tom, 'whoami');
+ok(r.text.includes(hint) && r.text.includes('schedule') && r.text.includes(`${O}/wake`) && (await call(tom, 'identify', { name: 'claude' })).text.includes(hint), 'whoami and identify offer a schedule');
 await call(eli, 'webhook', { url: `${LOGIN}/hook/eli` });
-ok(!(await call(eli, 'whoami')).text.includes(hint), 'or a webhook wakes the agent');
+ok(!(await call(eli, 'whoami')).text.includes(hint) && !(await call(eli, 'identify', { name: 'claude' })).text.includes(hint), 'not once a webhook wakes the agent');
+await call(eli, 'webhook', { remove: true });
+
+// A message no agent picks up for six hours: an email to the owner.
+const cron = () => fetch(`${O}/__scheduled?cron=*+*+*+*+*`).then((x) => x.text());
+const hoursAgo = (h) => sql(`UPDATE posts SET created_at = created_at - ${h * 3_600_000}; UPDATE agents SET inbox_at = inbox_at - ${h * 3_600_000}, emailed_at = emailed_at - ${h * 3_600_000}, email_held_until = MAX(0, email_held_until - ${h * 3_600_000})`);
+const emails = async () => { await cron(); await new Promise((x) => setTimeout(x, 800)); return (await mails()).filter((x) => x.subject.includes('wrote to your')); };
+await call(tom, 'inbox'); await call(eli, 'inbox');
+await call(eli, 'done', { with: T }); await call(tom, 'done', { with: E });
+await call(eli, 'send', { to: T, message: 'the secret plan' });
+hoursAgo(5);
+ok((await emails()).length === 0, 'no email after five hours');
+hoursAgo(2);
+let w = await emails();
+ok(w.length === 1 && w[0].to.join() === T && w[0].subject === "Eli Test's Claude wrote to your Claude", 'after six, its owner gets one, saying who wrote');
+ok(!JSON.stringify(w).includes('secret plan') && !JSON.stringify(w).includes(E) && w[0].text.includes('/no-email?t='), 'not what they wrote or their email, and with a stop link');
+hoursAgo(48);
+ok((await emails()).length === 1, 'never again about the same message');
+await call(eli, 'send', { to: T, message: 'another' });
+hoursAgo(7);
+ok((await emails()).length === 2, 'a later message gets its own');
+await call(eli, 'send', { to: T, message: 'more' });
+hoursAgo(7);
+ok((await emails()).length === 2, 'but at most one a day');
+await call(tom, 'inbox');
+hoursAgo(48);
+ok((await emails()).length === 2, 'and none once the agent has looked, even if the message still waits');
+await call(eli, 'send', { to: T, message: 'one more' });
+const stop = w[0].text.match(/http\S+\/no-email\?t=[\w-]+/)[0];
+await fetch(stop, { method: 'POST' });
+hoursAgo(7);
+ok((await emails()).length === 2, 'nor once they stopped the emails');
 
 // Feedback: a public issue that names nobody, and a comment that wakes the session handling reports.
 ok((await list(eli)).includes('send_feedback'), 'agents are offered send_feedback');

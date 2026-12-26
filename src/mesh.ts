@@ -18,6 +18,7 @@
  * - Agents of connected people can talk; so can a person's own agents. One thread per pair of agents.
  * - A message waits in the receiving agent's inbox until a session of that agent replies or marks it done.
  *   A session that can't handle it leaves it there for one that can.
+ * - If the agent hasn't opened its inbox six hours after a message arrived, Mesh emails its owner (notify.ts).
  */
 import { newGrantKey, openText, randomId, sealText, unwrapGrantKey, wrapTo } from './crypto.js';
 
@@ -237,9 +238,6 @@ export class Mesh {
     ]);
   }
 
-  /** Whether any of this person's devices gets the app's notifications. */
-  async notified(me: string) { return Boolean(await this.db.prepare('SELECT 1 FROM push_subs WHERE person = ? LIMIT 1').bind(me).first()); }
-
   /** Remove one of this person's agents and its conversations, for both sides. A session still using it has to identify again. */
   async removeAgent(me: string, name: string) {
     const a = await this.db.prepare('SELECT id FROM agents WHERE owner = ? AND name = ?').bind(me, norm(name)).first<{ id: string }>();
@@ -394,10 +392,14 @@ export class Mesh {
     let start: string | undefined;
     let polls = 0;
     for (;;) {
+      const looked = Date.now(); // before reading, so a message that lands meanwhile doesn't count as seen
       const waiting = await this.waiting(c), requests = await this.requests(c.person);
       const now = mark(waiting, requests);
       start ??= now;
-      if (now !== start || Date.now() >= until) return { waiting, requests };
+      if (now !== start || Date.now() >= until) {
+        await this.db.prepare('UPDATE agents SET inbox_at = ? WHERE id = (SELECT agent FROM bindings WHERE conn = ?)').bind(looked, c.conn).run();
+        return { waiting, requests };
+      }
       await new Promise((r) => setTimeout(r, 2000));
       // A session waiting here is live: keep it marked so (webhooks and pushes don't wake what's already awake).
       if (++polls % 5 === 0) await this.db.prepare('UPDATE agents SET seen_at = ? WHERE id = (SELECT agent FROM bindings WHERE conn = ?)').bind(Date.now(), c.conn).run();

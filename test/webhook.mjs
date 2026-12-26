@@ -21,7 +21,7 @@ await call(tom, 'identify', { name: 'claude' });
 await call(eli, 'connect', { email: T });
 await call(tom, 'connect', { email: E });
 
-ok((await call(eli, 'whoami')).text.includes('No webhook: nothing wakes you'), 'whoami says nothing wakes it yet');
+ok((await call(eli, 'whoami')).text.includes('Nothing wakes you'), 'whoami says nothing wakes it yet');
 ok((await call(eli, 'webhook')).text === `No webhook for ${E}/claude.`, 'no arguments: shows none');
 
 // The rules on what may be called.

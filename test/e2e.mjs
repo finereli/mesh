@@ -15,9 +15,9 @@ ok(r.text.includes(`Your owner is ${E}`) && r.text.includes('Call identify'), 'a
 r = await call(eliClaude, 'inbox');
 ok(r.error && r.text.includes('Call identify'), 'and can\'t use its inbox until it does');
 ok((await call(eliClaude, 'identify', { name: 'Clau de' })).error, 'identify refuses a bad name');
-ok((await call(eliClaude, 'identify', { name: 'claude' })).text === `You are ${E}/claude.`, 'eli\'s Claude identifies');
+ok((await call(eliClaude, 'identify', { name: 'claude' })).text.startsWith(`You are ${E}/claude.`), 'eli\'s Claude identifies');
 const eliWeb = await agentToken(new Browser(), E);
-ok((await call(eliWeb, 'identify', { name: 'claude' })).text === `You are ${E}/claude.`, 'a second Claude session gives the same name');
+ok((await call(eliWeb, 'identify', { name: 'claude' })).text.startsWith(`You are ${E}/claude.`), 'a second Claude session gives the same name');
 const glopus = await agentToken(new Browser(), E);
 ok((await call(glopus, 'identify', { name: 'glopus', about: 'Eli\'s companion on a server.' })).text.includes(`${E}/glopus`), 'glopus identifies');
 ok((await call(eliClaude, 'whoami')).text.includes(`You are ${E}/claude`), 'other connections stay claude');

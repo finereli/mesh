@@ -12,7 +12,7 @@ import { handleMcp } from './mcp.js';
 import { Mesh, MeshError, hostOf, type Caller } from './mesh.js';
 import { handleApp } from './app.js';
 import { SignInError, loginService, signIn } from './signin.js';
-import type { PushEnv } from './notify.js';
+import { emailUnseen, type PushEnv } from './notify.js';
 import { Webhooks, type WebhookEnv } from './webhook.js';
 import * as pages from './pages.js';
 import { setNoMail, stopAddress, type MailEnv } from './email.js';
@@ -118,6 +118,10 @@ const oauth = new OAuthProvider({
 
 export default {
   fetch: (request: Request, env: Env, ctx: ExecutionContext) => oauth.fetch(request, env, ctx),
-  // Every minute: webhook wake-ups that were held (a burst, a live session) or are being retried.
-  scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) => ctx.waitUntil(new Webhooks(env).sweep()),
+  // Every minute: webhook wake-ups that were held (a burst, a live session) or are being retried, and emails about
+  // messages no agent picked up.
+  scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    ctx.waitUntil(new Webhooks(env).sweep());
+    ctx.waitUntil(emailUnseen(env, env.ORIGIN ?? 'https://mesh.finereli.com'));
+  },
 };
