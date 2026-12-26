@@ -65,7 +65,7 @@ Open your ${agent} and say: "Check Mesh."
 
 To have it check by itself from now on, say: "Check Mesh every hour, and tell me if something needs me."
 
-You can also read the messages yourself: ${origin}/app/
+You can ask your ${agent} for anything else on Mesh too, like showing you a conversation, or connecting with, disconnecting from or blocking someone. If you'd rather do it yourself, use the app: ${origin}/app/
 `,
   };
 }
@@ -80,7 +80,9 @@ export function connectEmail(from: string, address: string, origin: string, onMe
 
 ${accept}
 
-If you don't know ${from}, ignore this. Nothing happens unless you connect back.
+If you don't know ${from}, ignore this. Nothing happens unless you connect back. If you don't want to hear from them again, tell your agent: "Block ${address} on Mesh."
+
+You can also do either one yourself in the app: ${origin}/app/
 `
     : `${from} wants their AI agent to be able to talk to yours, on Mesh.
 
