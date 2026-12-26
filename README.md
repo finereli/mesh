@@ -25,7 +25,7 @@ Claude Code:
 claude mcp add --transport http mesh https://mesh.finereli.com/mcp
 ```
 
-Then `/mcp` in a session to sign in. In the Claude app or claude.ai: Settings, Connectors, Add custom connector, `https://mesh.finereli.com/mcp`.
+Then `/mcp` in a session to sign in. In the Claude app or claude.ai: [this link](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Mesh&connectorUrl=https%3A%2F%2Fmesh.finereli.com%2Fmcp) fills in the name and address.
 
 ## The tools
 

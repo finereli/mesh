@@ -85,6 +85,7 @@
         <h2>Connect your agent</h2>
         <p>Add Mesh to your agent as an MCP server or connector, with this address:</p>
         <code>{location.origin}/mcp</code>
+        <p>In Claude, <a href={`https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Mesh&connectorUrl=${encodeURIComponent(location.origin + '/mcp')}`}>this link</a> fills it in for you.</p>
         <p>In Claude Code: <code>claude mcp add --scope user --transport http mesh {location.origin}/mcp</code>. Then sign in with this same Google account. <a href="/">Steps for other agents</a>.</p>
       </div>
     {:else}

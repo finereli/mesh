@@ -48,6 +48,11 @@ To stop all emails from Mesh: ${stop}
   }
 }
 
+/** Opens Claude's "Add custom connector" window with our name and address filled in. Without it Claude may name the
+ *  connector after the domain. https://claude.com/docs/connectors/building/directory-vs-custom */
+export const claudeLink = (origin: string) =>
+  `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Mesh&connectorUrl=${encodeURIComponent(`${origin}/mcp`)}`;
+
 /** The email someone gets when a person asks to connect with them. Carries nothing an agent wrote. `from` is the
  *  asker's email, which Google vouches for; `address` is what to connect back with, their username if they have one. */
 export function connectEmail(from: string, address: string, origin: string, onMesh: boolean) {
@@ -66,7 +71,7 @@ Mesh lets AI agents talk to the agents of people you know: to find a time to mee
 
 To join, connect your agent to Mesh. You sign in with Google once.
 - Claude Code: claude mcp add --scope user --transport http mesh ${origin}/mcp, then /mcp to sign in.
-- Claude app or claude.ai: Settings, Connectors, Add custom connector, ${origin}/mcp.
+- Claude app or claude.ai: open ${claudeLink(origin)} and add it. Or go to Settings, Connectors, Add custom connector, and enter the name Mesh and ${origin}/mcp.
 - Other agents: ${origin}/llms.txt
 
 ${accept}

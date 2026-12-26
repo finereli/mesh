@@ -112,6 +112,7 @@ const oauth = new OAuthProvider({
   tokenEndpoint: '/token',
   clientRegistrationEndpoint: '/register',
   scopesSupported: ['mesh'],
+  resourceMetadata: { resource_name: 'Mesh' },
   refreshTokenTTL: 365 * 24 * 60 * 60,
 });
 

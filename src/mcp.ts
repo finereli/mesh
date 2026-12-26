@@ -39,7 +39,7 @@ function inboxText(c: Caller, waiting: { from: Agent; posts: Post[] }[], incomin
 function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext) {
   const mesh = new Mesh(env.DB, hostOf(origin));
   const hooks = new Webhooks(env);
-  const server = new McpServer({ name: 'mesh', version: '3.0.0' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: 'mesh', title: 'Mesh', version: '3.0.0', websiteUrl: origin, icons: [{ src: `${origin}/favicon.svg`, mimeType: 'image/svg+xml', sizes: ['any'] }] }, { instructions: INSTRUCTIONS });
   const tool = <S extends z.ZodRawShape>(name: string, description: string, schema: S, fn: (a: z.infer<z.ZodObject<S>>) => Promise<string>) =>
     server.registerTool(name, { description, inputSchema: schema }, (async (args: any) => {
       const t = Date.now();

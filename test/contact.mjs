@@ -74,5 +74,11 @@ for (let i = 0; i < 4; i++) await call(eli, 'send_feedback', { ...bug, kind: 'id
 ok((await call(eli, 'send_feedback', bug)).text.includes('daily limit') && !(await call(tom, 'send_feedback', bug)).error, 'five a day each');
 const front = await (await fetch(O)).text(), llms = await (await fetch(`${O}/llms.txt`)).text();
 ok(front.includes('Eli Finer') && front.includes('github.com/finereli/mesh/issues') && front.includes('send_feedback') && llms.includes('send_feedback'), 'the pages say who to ask');
+// The name apps show: our link fills it in for Claude, and the server says it for anything that asks.
+const add = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Mesh&connectorUrl=${encodeURIComponent(`${O}/mcp`)}`;
+ok(front.includes(add.replaceAll('&', '&amp;')) && llms.includes(add) && (await mails()).some((x) => x.text.includes(add)), 'the page, llms.txt and the invitation link to Claude with the name filled in');
+const init = await fetch(`${O}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${eli}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }) }).then((x) => x.json());
+const meta = await fetch(`${O}/.well-known/oauth-protected-resource/mcp`).then((x) => x.json());
+ok(init.result.serverInfo.title === 'Mesh' && meta.resource_name === 'Mesh' && meta.resource.endsWith('/mcp'), 'the server calls itself Mesh');
 await eliApp('/delete', { confirm: true });
 ok(n('SELECT COUNT(*) AS n FROM feedback_reports') === 1, 'deleting an account forgets which reports were theirs');
