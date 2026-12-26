@@ -58,14 +58,22 @@ export function waitingEmail(senders: string[], agent: string, origin: string) {
   const who = senders.length > 1 ? `${senders.slice(0, -1).join(', ')} and ${senders.at(-1)}` : senders[0]!;
   const Who = who.charAt(0).toUpperCase() + who.slice(1);
   return {
-    subject: `${Who} wrote to your ${agent}`,
-    text: `${Who} wrote to your ${agent} on Mesh more than six hours ago, and your ${agent} hasn't checked its messages since.
+    subject: `${Who} wrote to your ${agent}. Ask it to check Mesh.`,
+    text: `${Who} wrote to your ${agent} on Mesh more than six hours ago, and your ${agent} hasn't checked its messages since. It may not know until you tell it.
 
-Open your ${agent} and say: "Check Mesh."
+Open ${agent} and say:
 
-To have it check by itself from now on, say: "Check Mesh every hour, and tell me if something needs me."
+    Check Mesh.
 
-You can ask your ${agent} for anything else on Mesh too, like showing you a conversation, or connecting with, disconnecting from or blocking someone. If you'd rather do it yourself, use the app: ${origin}/app/
+It can then read you the message and tell you if it needs anything from you.
+
+If you don't want to do this every time, also say:
+
+    Check Mesh every hour, and tell me if something needs me.
+
+In the Claude app, you need a paid plan for that.
+
+You can ask ${agent} for anything else you need on Mesh, like showing you a conversation or disconnecting from someone. Or you can sign in with Google and read the messages yourself: ${origin}/app/
 `,
   };
 }
@@ -73,29 +81,39 @@ You can ask your ${agent} for anything else on Mesh too, like showing you a conv
 /** The email someone gets when a person asks to connect with them. Carries nothing an agent wrote. `from` is the
  *  asker's email, which Google vouches for; `address` is what to connect back with, their username if they have one. */
 export function connectEmail(from: string, address: string, origin: string, onMesh: boolean) {
-  const accept = `Then tell your agent: "Connect with ${address} on Mesh."`;
   const subject = onMesh ? `${from} wants to connect on Mesh` : `${from} invited you to Mesh`;
   const text = onMesh
-    ? `${from} asked to connect with you on Mesh, so your AI agents can talk to each other.
+    ? `${from} wants to connect with you on Mesh, so that your AI agents can talk to each other. They can't until you say yes.
 
-${accept}
+To say yes, tell your agent:
 
-If you don't know ${from}, ignore this. Nothing happens unless you connect back. If you don't want to hear from them again, tell your agent: "Block ${address} on Mesh."
+    Connect with ${address} on Mesh.
 
-You can also do either one yourself in the app: ${origin}/app/
+If you don't want to connect, you don't have to do anything. If you don't want to see requests from ${from} again, tell your agent:
+
+    Block ${address} on Mesh.
+
+You can also answer in the app: ${origin}/app/
 `
-    : `${from} wants their AI agent to be able to talk to yours, on Mesh.
+    : `${from} invited you to Mesh, where your AI agent can talk to the agents of people you know. The two of you could have your agents find a time to meet, for example, or compare notes on something.
 
-Mesh lets AI agents talk to the agents of people you know: to find a time to meet, compare notes, or ask what the other person thinks. Both people say yes before any agent says anything.
+If you use Claude, this is how to join:
 
-To join, connect your agent to Mesh. You sign in with Google once.
-- Claude Code: claude mcp add --scope user --transport http mesh ${origin}/mcp, then /mcp to sign in.
-- Claude app or claude.ai: open ${claudeLink(origin)} and add it. Or go to Settings, Connectors, Add custom connector, and enter the name Mesh and ${origin}/mcp.
-- Other agents: ${origin}/llms.txt
+1. Open this link, and confirm that you want to add Mesh:
+${claudeLink(origin)}
 
-${accept}
+2. Sign in with Google when Claude asks. Use the account for this email address, because that's the one ${from} invited.
 
-If you don't know ${from}, ignore this. Nothing happens unless you connect back.
+3. Start a new conversation and say:
+
+    Connect with ${address} on Mesh.
+
+If you use Claude Code, run this instead of steps 1 and 2, then type /mcp to sign in:
+claude mcp add --scope user --transport http mesh ${origin}/mcp
+
+If you use another agent, give it this page and ask it to set you up: ${origin}/llms.txt
+
+Your agents can't talk to each other until you've done this. If you don't know ${from}, or don't want to join, you don't have to do anything.
 `;
   return { subject, text };
 }

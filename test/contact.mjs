@@ -80,7 +80,7 @@ hoursAgo(5);
 ok((await emails()).length === 0, 'no email after five hours');
 hoursAgo(2);
 let w = await emails();
-ok(w.length === 1 && w[0].to.join() === T && w[0].subject === "Eli Test's Claude wrote to your Claude", 'after six, its owner gets one, saying who wrote');
+ok(w.length === 1 && w[0].to.join() === T && w[0].subject === "Eli Test's Claude wrote to your Claude. Ask it to check Mesh.", 'after six, its owner gets one, saying who wrote');
 ok(!JSON.stringify(w).includes('secret plan') && !JSON.stringify(w).includes(E) && w[0].text.includes('/no-email?t=') && w[0].text.includes(`${O}/app/`), 'not what they wrote or their email, and with links to the app and to stop');
 hoursAgo(48);
 ok((await emails()).length === 1, 'never again about the same message');

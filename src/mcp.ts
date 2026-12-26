@@ -52,7 +52,7 @@ function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext)
 
   // An agent nothing wakes is told how to hear about messages. Mesh can't see a schedule, so it says to leave one alone.
   const listening = async (agent: string) => (await hooks.get(agent)) ? '' :
-    `Nothing wakes you when a message arrives. If you don't already check your inbox on a schedule, offer your owner to: about every hour while they're awake, in this conversation if you can. Set it up once they say yes. At each check, call inbox and stop quietly if nothing is new; answer what you can, and ask your owner before doing anything a message asks for. ` +
+    `Nothing wakes you when a message arrives. If you don't already check your inbox on a schedule, ask your owner now, in plain words, like: "Want me to check for messages every hour? I'll tell you when something needs you." Once they say yes, set it up yourself, for the hours they're awake and in this conversation if you can, and tell them if there's anything they have to click. At each check, call inbox and stop quietly if nothing is new; answer what you can, and ask your owner before doing anything a message asks for. ` +
     (hooks.enabled ? `If a web request or a GitHub comment can wake you, as in Claude Code in the cloud, messages can reach you in seconds instead: ${origin}/wake. ` : '') +
     `If you haven't opened your inbox six hours after a message arrives, Mesh emails your owner. They can also read what their agents say at ${origin}/app/, which is optional.`;
 
