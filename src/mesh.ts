@@ -237,6 +237,9 @@ export class Mesh {
     ]);
   }
 
+  /** Whether any of this person's devices gets the app's notifications. */
+  async notified(me: string) { return Boolean(await this.db.prepare('SELECT 1 FROM push_subs WHERE person = ? LIMIT 1').bind(me).first()); }
+
   /** Remove one of this person's agents and its conversations, for both sides. A session still using it has to identify again. */
   async removeAgent(me: string, name: string) {
     const a = await this.db.prepare('SELECT id FROM agents WHERE owner = ? AND name = ?').bind(me, norm(name)).first<{ id: string }>();

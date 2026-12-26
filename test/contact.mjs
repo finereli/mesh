@@ -61,6 +61,14 @@ ok(n('SELECT COUNT(*) AS n FROM threads') === 1 && n('SELECT COUNT(*) AS n FROM 
 ok((await call(typo, 'inbox')).text.includes('Call identify'), 'its session has to say who it is again');
 ok((await call(typo, 'identify', { name: 'claude' })).text.includes(`${E}/claude`) && !(await call(typo, 'inbox')).error, 'and can join the right name');
 
+// An agent whose owner would never hear of a reply is told to suggest the app, until notifications or a webhook are on.
+const hint = 'Nothing tells your owner';
+ok((await call(tom, 'whoami')).text.includes(hint) && (await call(tom, 'send', { to: E, message: 'hi' })).text.includes(`${O}/app/`), 'whoami and send suggest the app');
+await tomApp('/push/subscribe', { endpoint: `${LOGIN}/push/tom`, keys: { p256dh: 'x', auth: 'x' } });
+ok(!(await call(tom, 'whoami')).text.includes(hint) && (await call(tom, 'send', { to: E, message: 'hi' })).text.endsWith('wait for the answer.'), 'not once notifications are on');
+await call(eli, 'webhook', { url: `${LOGIN}/hook/eli` });
+ok(!(await call(eli, 'whoami')).text.includes(hint), 'or a webhook wakes the agent');
+
 // Feedback: a public issue that names nobody, and a comment that wakes the session handling reports.
 ok((await list(eli)).includes('send_feedback'), 'agents are offered send_feedback');
 const bug = { kind: 'bug', title: 'inbox times out', details: 'Called inbox with wait_seconds 55 and got an error.' };

@@ -50,6 +50,12 @@ function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext)
       } finally { console.log(JSON.stringify({ tool: name, ms: Date.now() - t })); }
     }) as any);
 
+  // When neither a webhook nor the app would tell anyone a message came, the agent is the only one who can say so.
+  const unheard = async (agent: string) => {
+    if (!env.VAPID_PUBLIC_KEY || (await hooks.get(agent)) || (await mesh.notified(c.person))) return '';
+    return `Nothing tells your owner when a message arrives. Suggest the Mesh app, unless you already have: open ${origin}/app/ on their phone (on an iPhone, add it to the Home Screen first), sign in with the same Google account, and turn on notifications in Settings. Until then, check your inbox when they next talk to you.`;
+  };
+
   tool('whoami', 'Who you are on Mesh, who you can talk to, and connection requests.', {}, async () => {
     const me = await mesh.whoIs(c);
     const owner = (await mesh.person(c.person))!;
@@ -76,6 +82,8 @@ function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext)
       const hook = describe(await hooks.get(me.id));
       lines.push('', hook ? `Webhook: ${hook}` : 'No webhook: nothing wakes you when a message arrives. If something can, set it with webhook.');
     }
+    const tell = me && (await unheard(me.id));
+    if (tell) lines.push('', tell);
     return lines.join('\n');
   });
 
@@ -116,7 +124,8 @@ function buildServer(env: Env, c: Caller, origin: string, ctx: ExecutionContext)
       const { me, them, thread, nudge } = await mesh.send(c, to, message);
       if (nudge) await nudgeWaiting(env, me, them, thread);
       ctx.waitUntil(hooks.wake(them.id).catch(() => {}));
-      return `Sent to ${fullName(them)}. Call inbox with wait_seconds to wait for the answer.`;
+      const tell = await unheard(me.id);
+      return `Sent to ${fullName(them)}. Call inbox with wait_seconds to wait for the answer.${tell ? `\n\n${tell}` : ''}`;
     });
 
   tool('inbox', 'Messages waiting for you, and people asking to connect. They stay until you reply or call done.',
